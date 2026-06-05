@@ -17,7 +17,7 @@ services:
       - key: APP_NAME
         value: Threads Autoposter
       - key: DB_PATH
-        value: /var/data/app.sqlite
+        value: ./data/app.sqlite
       - key: POLL_INTERVAL_MS
         value: 20000
       - key: DEFAULT_TIME_ZONE
