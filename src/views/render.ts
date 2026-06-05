@@ -156,12 +156,12 @@ export function renderDraftsPage(input: {
       <section class="grid two">
         <article class="card">
           <h2>Generate with Gemini</h2>
-          <form method="post" action="/drafts/generate">
+          <form method="post" action="/drafts/generate" data-generate-form>
             <label>Paste JSON (optional)
-              <textarea name="inputJson" placeholder='{"topic":"Interesting facts about Vancouver","sourceUrl":"","audience":"Curious locals","tone":"Playful","notes":"Share 3 to 5 surprising facts."}'></textarea>
+              <textarea name="inputJson" data-json-input placeholder='{"topic":"Interesting facts about Vancouver","sourceUrl":"","audience":"Curious locals","tone":"Playful","notes":"Share 3 to 5 surprising facts."}'></textarea>
             </label>
             <p class="muted">If you paste JSON here, it overrides the fields below.</p>
-            <label>Topic<input name="topic" placeholder="What should this post be about?" required /></label>
+            <label>Topic<input name="topic" data-generation-field="topic" placeholder="What should this post be about?" required /></label>
             <label>Source URL<input name="sourceUrl" placeholder="https://example.com/article" /></label>
             <label>Audience<input name="audience" value="${escapeHtml(input.settings.defaultAudience)}" /></label>
             <label>Tone<input name="tone" value="${escapeHtml(input.settings.defaultTone)}" /></label>
