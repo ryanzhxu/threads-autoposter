@@ -1,5 +1,14 @@
 import { db } from "./database.js";
 
+function ensureDraftColumn(columnName: string, definition: string): void {
+  const columns = db.prepare("PRAGMA table_info(drafts)").all() as Array<{ name: string }>;
+  if (columns.some((column) => column.name === columnName)) {
+    return;
+  }
+
+  db.exec(`ALTER TABLE drafts ADD COLUMN ${definition}`);
+}
+
 export function initializeSchema(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS app_settings (
@@ -82,4 +91,7 @@ export function initializeSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_publish_jobs_status_created_at
       ON publish_jobs(status, created_at DESC);
   `);
+
+  ensureDraftColumn("generation_mode", "generation_mode TEXT NOT NULL DEFAULT 'manual'");
+  ensureDraftColumn("generation_detail", "generation_detail TEXT NOT NULL DEFAULT ''");
 }

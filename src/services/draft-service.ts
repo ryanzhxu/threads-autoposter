@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db/database.js";
 import { normalizeHashtags, slugTitleFromBody } from "../lib/text.js";
-import type { Draft } from "../types/domain.js";
+import type { Draft, DraftGenerationMode } from "../types/domain.js";
 
 function mapDraft(row: Record<string, unknown>): Draft {
   return {
@@ -15,6 +15,8 @@ function mapDraft(row: Record<string, unknown>): Draft {
     audience: String(row.audience),
     tone: String(row.tone),
     notes: String(row.notes),
+    generationMode: String(row.generation_mode || "manual") as DraftGenerationMode,
+    generationDetail: String(row.generation_detail || ""),
     lastGeneratedAt: row.last_generated_at ? String(row.last_generated_at) : null,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at)
@@ -43,18 +45,22 @@ export class DraftService {
     tone?: string;
     notes?: string;
     status?: "draft" | "ready";
+    generationMode?: DraftGenerationMode;
+    generationDetail?: string;
   }): Draft {
     const existing = input.id ? this.getDraft(input.id) : null;
     const id = existing?.id ?? randomUUID();
     const title = (input.title?.trim() || slugTitleFromBody(input.body)).slice(0, 120);
+    const generationMode = input.generationMode ?? existing?.generationMode ?? "manual";
+    const generationDetail = input.generationDetail ?? existing?.generationDetail ?? "";
 
     db.prepare(
       `
         INSERT INTO drafts (
           id, title, prompt, status, body, hashtags, source_url, audience, tone, notes,
-          last_generated_at, created_at, updated_at
+          generation_mode, generation_detail, last_generated_at, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         ON CONFLICT(id) DO UPDATE SET
           title = excluded.title,
           prompt = excluded.prompt,
@@ -65,6 +71,8 @@ export class DraftService {
           audience = excluded.audience,
           tone = excluded.tone,
           notes = excluded.notes,
+          generation_mode = excluded.generation_mode,
+          generation_detail = excluded.generation_detail,
           last_generated_at = COALESCE(excluded.last_generated_at, drafts.last_generated_at),
           updated_at = excluded.updated_at
       `
@@ -79,6 +87,8 @@ export class DraftService {
       input.audience?.trim() ?? existing?.audience ?? "",
       input.tone?.trim() ?? existing?.tone ?? "",
       input.notes?.trim() ?? existing?.notes ?? "",
+      generationMode,
+      generationDetail.trim(),
       input.status === "ready" ? new Date().toISOString() : existing?.lastGeneratedAt ?? null
     );
 

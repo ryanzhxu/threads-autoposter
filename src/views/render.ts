@@ -23,6 +23,16 @@ function statusPill(status: string): string {
   return `<span class="pill ${tone}">${escapeHtml(status)}</span>`;
 }
 
+function generationPill(mode: Draft["generationMode"]): string {
+  if (mode === "gemini") {
+    return `<span class="pill success">Gemini</span>`;
+  }
+  if (mode === "fallback") {
+    return `<span class="pill warn">Fallback</span>`;
+  }
+  return `<span class="pill">Manual</span>`;
+}
+
 function nav(active: string): string {
   const items = [
     ["/", "Overview"],
@@ -95,7 +105,10 @@ export function renderDashboardPage(input: {
                 <div style="padding: 12px 0; border-bottom: 1px solid rgba(57,45,31,0.12);">
                   <div style="display:flex; justify-content:space-between; gap:12px; align-items:center;">
                     <strong>${escapeHtml(draft.title)}</strong>
-                    ${statusPill(draft.status)}
+                    <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
+                      ${statusPill(draft.status)}
+                      ${generationPill(draft.generationMode)}
+                    </div>
                   </div>
                   <p class="muted">${escapeHtml(draft.body.slice(0, 160))}${draft.body.length > 160 ? "…" : ""}</p>
                 </div>
@@ -144,6 +157,10 @@ export function renderDraftsPage(input: {
         <article class="card">
           <h2>Generate with Gemini</h2>
           <form method="post" action="/drafts/generate">
+            <label>Paste JSON (optional)
+              <textarea name="inputJson" placeholder='{"topic":"Interesting facts about Vancouver","sourceUrl":"","audience":"Curious locals","tone":"Playful","notes":"Share 3 to 5 surprising facts."}'></textarea>
+            </label>
+            <p class="muted">If you paste JSON here, it overrides the fields below.</p>
             <label>Topic<input name="topic" placeholder="What should this post be about?" required /></label>
             <label>Source URL<input name="sourceUrl" placeholder="https://example.com/article" /></label>
             <label>Audience<input name="audience" value="${escapeHtml(input.settings.defaultAudience)}" /></label>
@@ -166,6 +183,7 @@ export function renderDraftsPage(input: {
             <label>Audience<input name="audience" value="${escapeHtml(draft?.audience ?? "")}" /></label>
             <label>Tone<input name="tone" value="${escapeHtml(draft?.tone ?? "")}" /></label>
             <label>Notes<textarea name="notes">${escapeHtml(draft?.notes ?? "")}</textarea></label>
+            ${draft ? `<p class="muted">Generated via: ${escapeHtml(draft.generationMode)}${draft.generationDetail ? ` • ${escapeHtml(draft.generationDetail)}` : ""}</p>` : ""}
             <div class="actions">
               <button type="submit">Save draft</button>
               ${draft ? `<button class="secondary" formaction="/drafts/${draft.id}/publish-now" formmethod="post">Publish now</button>` : ""}
@@ -185,11 +203,11 @@ export function renderDraftsPage(input: {
                 .map(
                   (saved) => `
                     <tr>
-                      <td><a href="/drafts?draftId=${saved.id}">${escapeHtml(saved.title)}</a></td>
-                      <td>${statusPill(saved.status)}</td>
-                      <td class="mono">${escapeHtml(saved.updatedAt)}</td>
-                    </tr>
-                  `
+                    <td><a href="/drafts?draftId=${saved.id}">${escapeHtml(saved.title)}</a></td>
+                    <td>${statusPill(saved.status)} ${generationPill(saved.generationMode)}</td>
+                    <td class="mono">${escapeHtml(saved.updatedAt)}</td>
+                  </tr>
+                `
                 )
                 .join("")}
             </tbody>

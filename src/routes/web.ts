@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import express from "express";
+import { z } from "zod";
 import { env } from "../config/env.js";
 import { GeminiService } from "../services/gemini-service.js";
 import { QueueService } from "../services/queue-service.js";
@@ -22,6 +23,16 @@ const schedules = new ScheduleService();
 const gemini = new GeminiService();
 const queue = new QueueService();
 const threads = new ThreadsService();
+
+const draftGenerationJsonSchema = z
+  .object({
+    topic: z.string().optional(),
+    sourceUrl: z.string().optional(),
+    audience: z.string().optional(),
+    tone: z.string().optional(),
+    notes: z.string().optional()
+  })
+  .strict();
 
 function getFlash(req: express.Request): string | undefined {
   const flash = req.query.flash;
@@ -54,6 +65,35 @@ function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+function parseDraftGenerationInput(req: express.Request): {
+  topic: string;
+  sourceUrl: string;
+  audience: string;
+  tone: string;
+  notes: string;
+} {
+  const jsonInput = asString(req.body.inputJson).trim();
+  if (!jsonInput) {
+    return {
+      topic: asString(req.body.topic),
+      sourceUrl: asString(req.body.sourceUrl),
+      audience: asString(req.body.audience),
+      tone: asString(req.body.tone),
+      notes: asString(req.body.notes)
+    };
+  }
+
+  const parsedJson = JSON.parse(jsonInput) as unknown;
+  const parsed = draftGenerationJsonSchema.parse(parsedJson);
+  return {
+    topic: parsed.topic ?? "",
+    sourceUrl: parsed.sourceUrl ?? "",
+    audience: parsed.audience ?? "",
+    tone: parsed.tone ?? "",
+    notes: parsed.notes ?? ""
+  };
+}
+
 export const webRouter = express.Router();
 
 webRouter.get("/", (_req, res) => {
@@ -82,12 +122,13 @@ webRouter.get("/drafts", (req, res) => {
 
 webRouter.post("/drafts/generate", async (req, res) => {
   try {
+    const generationInput = parseDraftGenerationInput(req);
     const result = await gemini.generateDraft({
-      topic: asString(req.body.topic),
-      sourceUrl: asString(req.body.sourceUrl),
-      audience: asString(req.body.audience),
-      tone: asString(req.body.tone),
-      notes: asString(req.body.notes),
+      topic: generationInput.topic,
+      sourceUrl: generationInput.sourceUrl,
+      audience: generationInput.audience,
+      tone: generationInput.tone,
+      notes: generationInput.notes,
       settings: settings.getSettings()
     });
 
@@ -96,20 +137,23 @@ webRouter.post("/drafts/generate", async (req, res) => {
       prompt: result.prompt,
       body: result.body,
       hashtags: result.hashtags,
-      sourceUrl: asString(req.body.sourceUrl),
-      audience: asString(req.body.audience),
-      tone: asString(req.body.tone),
-      notes: asString(req.body.notes),
+      sourceUrl: generationInput.sourceUrl,
+      audience: generationInput.audience,
+      tone: generationInput.tone,
+      notes: generationInput.notes,
+      generationMode: result.generationMode,
+      generationDetail: result.generationDetail,
       status: "ready"
     });
 
     redirectWithFlash(res, `/drafts?draftId=${draft.id}`, "Draft generated.");
   } catch (error) {
+    const message = error instanceof SyntaxError || error instanceof z.ZodError ? `Invalid JSON: ${String(error.message)}` : String(error);
     res.status(500).send(
       renderPage({
         title: "Generation error",
         active: "/drafts",
-        body: `<section class="card"><h2>Generation failed</h2><p>${String(error)}</p><p><a class="button secondary" href="/drafts">Back to drafts</a></p></section>`
+        body: `<section class="card"><h2>Generation failed</h2><p>${message}</p><p><a class="button secondary" href="/drafts">Back to drafts</a></p></section>`
       })
     );
   }

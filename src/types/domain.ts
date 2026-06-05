@@ -1,4 +1,5 @@
 export type DraftStatus = "draft" | "ready";
+export type DraftGenerationMode = "gemini" | "fallback" | "manual";
 export type ScheduleType = "once" | "daily" | "weekdays" | "weekly";
 export type JobStatus = "queued" | "publishing" | "published" | "simulated" | "failed";
 
@@ -13,6 +14,8 @@ export interface Draft {
   audience: string;
   tone: string;
   notes: string;
+  generationMode: DraftGenerationMode;
+  generationDetail: string;
   lastGeneratedAt: string | null;
   createdAt: string;
   updatedAt: string;
