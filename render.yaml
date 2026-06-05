@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: threads-autoposter
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 10000
+      - key: APP_NAME
+        value: Threads Autoposter
+      - key: DB_PATH
+        value: /var/data/app.sqlite
+      - key: POLL_INTERVAL_MS
+        value: 20000
+      - key: DEFAULT_TIME_ZONE
+        value: America/Vancouver
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta
+      - key: THREADS_APP_ID
+        sync: false
+      - key: THREADS_APP_SECRET
+        sync: false
+      - key: THREADS_REDIRECT_URI
+        sync: false
+      - key: THREADS_SCOPES
+        value: threads_basic,threads_content_publish
+      - key: THREADS_API_BASE_URL
+        value: https://graph.threads.net
+      - key: THREADS_AUTH_BASE_URL
+        value: https://threads.net/oauth/authorize
+      - key: APP_URL
+        sync: false
