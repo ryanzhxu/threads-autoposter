@@ -112,6 +112,13 @@ Render uses the `buildCommand` and `startCommand` from `render.yaml`.
 The app listens on `/healthz` for health checks.
 On the free tier, SQLite data lives on an ephemeral filesystem and may be lost on restart, redeploy, or spin-down.
 
+## Logs
+
+- Local logs appear in the terminal running `npm run dev` or `npm start`.
+- Render logs appear on the service page in the Render Dashboard under `Logs`.
+- Set `LOG_LEVEL=debug` if you want more detail about Gemini prompts and responses.
+- The app logs Gemini request start, response status, fallback reasons, and a short preview of bad responses.
+
 ## Notes on API assumptions
 
 This scaffold is aligned to the currently documented Threads API shape:

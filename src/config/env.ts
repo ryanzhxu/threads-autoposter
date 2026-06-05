@@ -6,6 +6,7 @@ dotenv.config();
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   PORT: z.coerce.number().int().positive().default(8080),
   HOST: z.string().default("127.0.0.1"),
   APP_NAME: z.string().default("Threads Autoposter"),
@@ -35,5 +36,6 @@ export const env = {
   hasThreadsAppConfig: Boolean(
     parsed.THREADS_APP_ID && parsed.THREADS_APP_SECRET && parsed.THREADS_REDIRECT_URI
   ),
+  isDebugLoggingEnabled: parsed.LOG_LEVEL === "debug",
   isAppUrlHttps: parsed.APP_URL.startsWith("https://")
 };
