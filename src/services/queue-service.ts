@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db/database.js";
 import { splitThreadSegments } from "../lib/text.js";
+import { log } from "../lib/log.js";
 import type { Draft, JobStatus, PublishJob } from "../types/domain.js";
 import { DraftService } from "./draft-service.js";
 import { ScheduleService } from "./schedule-service.js";
@@ -123,11 +124,26 @@ export class QueueService {
     for (const row of queuedRows) {
       const job = mapJob(row);
       const draft = this.drafts.getDraft(job.draftId);
+      let segments: string[] = [];
+      try {
+        segments = JSON.parse(job.segmentsJson) as string[];
+      } catch {
+        segments = [];
+      }
       if (!draft) {
+        log("warn", "Queued publish job missing draft", { jobId: job.id, draftId: job.draftId });
         this.markFailed(job.id, "Draft missing during publish");
         processed += 1;
         continue;
       }
+
+      log("info", "Processing publish job", {
+        jobId: job.id,
+        mode: job.mode,
+        draftId: job.draftId,
+        scheduleId: job.scheduleId,
+        segmentCount: segments.length
+      });
 
       db.prepare(
         "UPDATE publish_jobs SET status = 'publishing', started_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
@@ -140,6 +156,11 @@ export class QueueService {
         const schedule = job.scheduleId ? this.schedules.getSchedule(job.scheduleId) : null;
 
         if (settings.dryRunMode || !connection?.accessToken) {
+          log("info", "Simulating publish job", {
+            jobId: job.id,
+            dryRunMode: settings.dryRunMode,
+            hasConnection: Boolean(connection?.accessToken)
+          });
           this.markCompleted(job.id, "simulated", {
             providerPostId: `sim-${job.id.slice(0, 8)}`,
             publishedUrl: "",
@@ -148,20 +169,38 @@ export class QueueService {
               : "Threads account is not connected yet."
           });
         } else if (schedule && !schedule.autoPublish) {
+          log("info", "Simulating scheduled publish because auto-publish is disabled", {
+            jobId: job.id,
+            scheduleId: schedule.id
+          });
           this.markCompleted(job.id, "simulated", {
             providerPostId: `hold-${job.id.slice(0, 8)}`,
             publishedUrl: "",
             errorMessage: "Schedule fired, but auto-publish is disabled for this schedule."
           });
         } else {
+          log("info", "Attempting live Threads publish", {
+            jobId: job.id,
+            draftId: draft.id,
+            segmentCount: segments.length
+          });
           const result = await this.threads.publishThread(connection.accessToken, segments);
           this.markCompleted(job.id, "published", {
             providerPostId: result.postId,
             publishedUrl: result.permalink,
             errorMessage: ""
           });
+          log("info", "Publish job completed", {
+            jobId: job.id,
+            providerPostId: result.postId,
+            publishedUrl: result.permalink
+          });
         }
       } catch (error) {
+        log("error", "Publish job failed", {
+          jobId: job.id,
+          error: error instanceof Error ? error.message : String(error)
+        });
         this.markFailed(job.id, error instanceof Error ? error.message : "Unknown publish error");
       }
 

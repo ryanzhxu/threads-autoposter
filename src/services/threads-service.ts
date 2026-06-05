@@ -1,4 +1,5 @@
 import { env } from "../config/env.js";
+import { log } from "../lib/log.js";
 
 interface TokenResponse {
   access_token: string;
@@ -11,6 +12,41 @@ interface ThreadsProfile {
   username?: string;
   name?: string;
   threads_profile_picture_url?: string;
+}
+
+interface ThreadsApiErrorBody {
+  error?: {
+    message?: string;
+    type?: string;
+    code?: number;
+    error_subcode?: number;
+    fbtrace_id?: string;
+  };
+}
+
+async function readResponseBody(response: Response): Promise<string> {
+  return await response.text();
+}
+
+function formatThreadsError(status: number, rawBody: string): string {
+  try {
+    const parsed = JSON.parse(rawBody) as ThreadsApiErrorBody;
+    const error = parsed.error;
+    if (error) {
+      const parts = [
+        error.message ? `message=${error.message}` : "",
+        error.type ? `type=${error.type}` : "",
+        typeof error.code === "number" ? `code=${error.code}` : "",
+        typeof error.error_subcode === "number" ? `subcode=${error.error_subcode}` : "",
+        error.fbtrace_id ? `fbtrace_id=${error.fbtrace_id}` : ""
+      ].filter(Boolean);
+      return `status=${status} ${parts.join(" ")}`.trim();
+    }
+  } catch {
+    // fall through to raw body
+  }
+
+  return `status=${status} body=${rawBody}`;
 }
 
 export class ThreadsService {
@@ -50,8 +86,10 @@ export class ThreadsService {
     });
 
     if (!response.ok) {
-      const message = await response.text();
-      throw new Error(`Threads token exchange failed: ${response.status} ${message}`);
+      const message = await readResponseBody(response);
+      const formatted = formatThreadsError(response.status, message);
+      log("error", "Threads token exchange failed", { formatted });
+      throw new Error(`Threads token exchange failed: ${formatted}`);
     }
 
     return (await response.json()) as TokenResponse;
@@ -64,8 +102,10 @@ export class ThreadsService {
 
     const response = await fetch(url, { method: "GET" });
     if (!response.ok) {
-      const message = await response.text();
-      throw new Error(`Threads profile fetch failed: ${response.status} ${message}`);
+      const message = await readResponseBody(response);
+      const formatted = formatThreadsError(response.status, message);
+      log("error", "Threads profile fetch failed", { formatted });
+      throw new Error(`Threads profile fetch failed: ${formatted}`);
     }
 
     return (await response.json()) as ThreadsProfile;
@@ -75,7 +115,12 @@ export class ThreadsService {
     let replyToId: string | null = null;
     let firstPostId = "";
 
-    for (const segment of segments) {
+    log("info", "Threads publish started", {
+      segmentCount: segments.length,
+      hasReplyChain: false
+    });
+
+    for (const [index, segment] of segments.entries()) {
       const createUrl = new URL(`${env.THREADS_API_BASE_URL}/me/threads`);
       const createBody = new URLSearchParams({
         media_type: "TEXT",
@@ -87,6 +132,12 @@ export class ThreadsService {
         createBody.set("reply_to_id", replyToId);
       }
 
+      log("debug", "Creating Threads container", {
+        segmentIndex: index,
+        segmentLength: segment.length,
+        hasReplyToId: Boolean(replyToId)
+      });
+
       const createResponse = await fetch(createUrl, {
         method: "POST",
         headers: {
@@ -96,8 +147,13 @@ export class ThreadsService {
       });
 
       if (!createResponse.ok) {
-        const message = await createResponse.text();
-        throw new Error(`Threads container creation failed: ${createResponse.status} ${message}`);
+        const message = await readResponseBody(createResponse);
+        const formatted = formatThreadsError(createResponse.status, message);
+        log("error", "Threads container creation failed", {
+          segmentIndex: index,
+          formatted
+        });
+        throw new Error(`Threads container creation failed: ${formatted}`);
       }
 
       const createData = (await createResponse.json()) as { id?: string };
@@ -105,9 +161,19 @@ export class ThreadsService {
         throw new Error("Threads container creation did not return an id");
       }
 
+      log("debug", "Threads container created", {
+        segmentIndex: index,
+        containerId: createData.id
+      });
+
       const publishBody = new URLSearchParams({
         creation_id: createData.id,
         access_token: accessToken
+      });
+
+      log("debug", "Publishing Threads container", {
+        segmentIndex: index,
+        containerId: createData.id
       });
 
       const publishResponse = await fetch(`${env.THREADS_API_BASE_URL}/me/threads_publish`, {
@@ -119,14 +185,24 @@ export class ThreadsService {
       });
 
       if (!publishResponse.ok) {
-        const message = await publishResponse.text();
-        throw new Error(`Threads publish failed: ${publishResponse.status} ${message}`);
+        const message = await readResponseBody(publishResponse);
+        const formatted = formatThreadsError(publishResponse.status, message);
+        log("error", "Threads publish failed", {
+          segmentIndex: index,
+          formatted
+        });
+        throw new Error(`Threads publish failed: ${formatted}`);
       }
 
       const publishData = (await publishResponse.json()) as { id?: string };
       if (!publishData.id) {
         throw new Error("Threads publish did not return a post id");
       }
+
+      log("info", "Threads container published", {
+        segmentIndex: index,
+        postId: publishData.id
+      });
 
       if (!firstPostId) {
         firstPostId = publishData.id;
@@ -140,10 +216,19 @@ export class ThreadsService {
 
     const detailResponse = await fetch(detailsUrl, { method: "GET" });
     if (!detailResponse.ok) {
+      const detailMessage = await readResponseBody(detailResponse);
+      log("warn", "Threads permalink lookup failed", {
+        status: detailResponse.status,
+        detailMessage: formatThreadsError(detailResponse.status, detailMessage)
+      });
       return { postId: firstPostId, permalink: "" };
     }
 
     const detailData = (await detailResponse.json()) as { permalink?: string };
+    log("info", "Threads publish completed", {
+      postId: firstPostId,
+      permalinkFound: Boolean(detailData.permalink)
+    });
     return { postId: firstPostId, permalink: detailData.permalink ?? "" };
   }
 }
