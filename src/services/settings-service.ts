@@ -113,6 +113,10 @@ export class SettingsService {
     return mapConnection(row);
   }
 
+  clearThreadsConnection(): void {
+    db.prepare("DELETE FROM connections WHERE provider = ?").run("threads");
+  }
+
   saveThreadsConnection(input: {
     accountId: string;
     accountName: string;

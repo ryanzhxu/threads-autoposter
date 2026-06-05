@@ -29,9 +29,11 @@ const parsed = envSchema.parse(process.env);
 
 export const env = {
   ...parsed,
+  appUrl: new URL(parsed.APP_URL),
   dbPathAbsolute: path.resolve(process.cwd(), parsed.DB_PATH),
   hasGeminiConfig: Boolean(parsed.GEMINI_API_KEY),
   hasThreadsAppConfig: Boolean(
     parsed.THREADS_APP_ID && parsed.THREADS_APP_SECRET && parsed.THREADS_REDIRECT_URI
-  )
+  ),
+  isAppUrlHttps: parsed.APP_URL.startsWith("https://")
 };

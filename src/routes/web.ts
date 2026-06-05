@@ -34,6 +34,22 @@ function redirectWithFlash(res: express.Response, path: string, flash: string): 
   res.redirect(`${url.pathname}${url.search}`);
 }
 
+function threadsOauthCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: env.isAppUrlHttps,
+    maxAge: 10 * 60 * 1000
+  };
+}
+
+function respondToThreadsCallback(res: express.Response, message: string): void {
+  res.status(200).json({
+    ok: true,
+    message
+  });
+}
+
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
@@ -201,12 +217,7 @@ webRouter.get("/auth/threads/start", (_req, res) => {
   try {
     const state = randomUUID();
     const authUrl = threads.buildAuthUrl(state);
-    res.cookie("threads_oauth_state", state, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: false,
-      maxAge: 10 * 60 * 1000
-    });
+    res.cookie("threads_oauth_state", state, threadsOauthCookieOptions());
     res.redirect(authUrl);
   } catch (error) {
     redirectWithFlash(res, "/settings", `Cannot start Threads auth: ${String(error)}`);
@@ -241,6 +252,15 @@ webRouter.get("/auth/threads/callback", async (req, res) => {
   } catch (error) {
     redirectWithFlash(res, "/settings", `Threads auth failed: ${String(error)}`);
   }
+});
+
+webRouter.all("/auth/threads/uninstall", (req, res) => {
+  settings.clearThreadsConnection();
+  respondToThreadsCallback(res, `Threads uninstall callback received via ${req.method}.`);
+});
+
+webRouter.all("/auth/threads/delete", (req, res) => {
+  respondToThreadsCallback(res, `Threads delete callback received via ${req.method}.`);
 });
 
 webRouter.get("/healthz", (_req, res) => {
