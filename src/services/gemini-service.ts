@@ -76,13 +76,47 @@ function stripCodeFences(raw: string): string {
 function extractJsonCandidate(raw: string): string {
   const stripped = stripCodeFences(raw);
   const firstBrace = stripped.indexOf("{");
-  const lastBrace = stripped.lastIndexOf("}");
-
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    return stripped.slice(firstBrace, lastBrace + 1).trim();
+  if (firstBrace < 0) {
+    return stripped;
   }
 
-  return stripped;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = firstBrace; index < stripped.length; index += 1) {
+    const char = stripped[index];
+
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+
+    if (char === "\\") {
+      escaped = inString;
+      continue;
+    }
+
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+
+    if (inString) {
+      continue;
+    }
+
+    if (char === "{") {
+      depth += 1;
+    } else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return stripped.slice(firstBrace, index + 1).trim();
+      }
+    }
+  }
+
+  return stripped.slice(firstBrace).trim();
 }
 
 function summarizeText(input: string, max = 160): string {
@@ -171,6 +205,13 @@ export class GeminiService {
 
     try {
       const jsonCandidate = extractJsonCandidate(raw);
+      log("debug", "Gemini raw response diagnostics", {
+        model: env.GEMINI_MODEL,
+        rawLength: raw.length,
+        candidateLength: jsonCandidate.length,
+        rawStart: summarizeText(raw, 120),
+        rawEnd: summarizeText(raw.slice(-120), 120)
+      });
       const parsed = JSON.parse(jsonCandidate) as { title?: string; body?: string; hashtags?: string };
       const body = parsed.body?.trim();
       if (!body) {
@@ -184,7 +225,8 @@ export class GeminiService {
       if (jsonCandidate !== raw.trim()) {
         log("debug", "Gemini response needed JSON cleanup", {
           model: env.GEMINI_MODEL,
-          responsePreview: summarizeText(raw, 240)
+          responsePreview: summarizeText(raw, 240),
+          candidatePreview: summarizeText(jsonCandidate, 240)
         });
       } else {
         log("debug", "Gemini response parsed cleanly", { model: env.GEMINI_MODEL });
@@ -210,6 +252,7 @@ export class GeminiService {
       log("warn", "Gemini response was not valid JSON", {
         model: env.GEMINI_MODEL,
         responsePreview: summarizeText(raw, 400),
+        candidatePreview: summarizeText(extractJsonCandidate(raw), 400),
         totalElapsedMs: Date.now() - startedAt
       });
       return {
