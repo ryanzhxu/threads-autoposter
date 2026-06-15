@@ -21,7 +21,7 @@ const envSchema = z.object({
   THREADS_APP_ID: z.string().optional(),
   THREADS_APP_SECRET: z.string().optional(),
   THREADS_REDIRECT_URI: z.string().url().optional(),
-  THREADS_SCOPES: z.string().default("threads_basic,threads_content_publish"),
+  THREADS_SCOPES: z.string().default("threads_basic,threads_content_publish,threads_manage_replies"),
   THREADS_API_BASE_URL: z.string().url().default("https://graph.threads.net"),
   THREADS_AUTH_BASE_URL: z.string().url().default("https://threads.net/oauth/authorize")
 });
