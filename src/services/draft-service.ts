@@ -98,4 +98,12 @@ export class DraftService {
   deleteDraft(id: string): void {
     db.prepare("DELETE FROM drafts WHERE id = ?").run(id);
   }
+
+  getSegments(draftId: string): string[] | null {
+    const draft = this.getDraft(draftId);
+    if (!draft) {
+      return null;
+    }
+    return splitThreadSegments(draft.body, draft.hashtags);
+  }
 }

@@ -203,11 +203,11 @@ export function renderDraftsPage(input: {
                 .map(
                   (saved) => `
                     <tr>
-                    <td><a href="/drafts?draftId=${saved.id}">${escapeHtml(saved.title)}</a></td>
-                    <td>${statusPill(saved.status)} ${generationPill(saved.generationMode)}</td>
-                    <td class="mono">${escapeHtml(saved.updatedAt)}</td>
-                  </tr>
-                `
+                      <td><a href="/drafts?draftId=${saved.id}">${escapeHtml(saved.title)}</a></td>
+                      <td>${statusPill(saved.status)} ${generationPill(saved.generationMode)}</td>
+                      <td class="mono">${escapeHtml(saved.updatedAt)}</td>
+                    </tr>
+                  `
                 )
                 .join("")}
             </tbody>
