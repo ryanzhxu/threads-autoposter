@@ -334,3 +334,73 @@ describe("the approval gate", () => {
     expect(w.queueSends).toEqual([]);
   });
 });
+
+describe("the composer", () => {
+  it("renders with the product registry and a segment preview area", async () => {
+    const w = newWorker();
+    const res = await w.get("/compose");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("Quirky");
+    expect(html).toContain('name="productId"');
+    expect(html).toContain('name="body"');
+  });
+
+  it("creates a draft, a tracked link, and appends the short URL to the body", async () => {
+    const w = newWorker();
+    const res = await w.postForm("/compose", {
+      productId: "prod_quirky",
+      body: "Try the daily puzzle hub.",
+      locale: "en",
+      createLink: "on"
+    });
+    expect(res.status).toBe(302);
+
+    const draft = await w.db.prepare("SELECT * FROM drafts WHERE body LIKE 'Try the daily puzzle hub%'").first<Record<string, unknown>>();
+    expect(draft).not.toBeNull();
+    expect(draft?.product_id).toBe("prod_quirky");
+    expect(draft?.link_id).not.toBeNull();
+    expect(String(draft?.body)).toMatch(/\/r\/mkt_[a-z0-9]{6}/);
+  });
+
+  it("a composed draft starts unapproved", async () => {
+    const w = newWorker();
+    await w.postForm("/compose", { productId: "prod_quirky", body: "Another post.", locale: "en", createLink: "on" });
+    const draft = await w.db.prepare("SELECT approved_at FROM drafts WHERE body LIKE 'Another post%'").first<{ approved_at: string | null }>();
+    expect(draft?.approved_at).toBeNull();
+  });
+
+  it("skips link creation when the box is unticked", async () => {
+    const w = newWorker();
+    await w.postForm("/compose", { productId: "prod_quirky", body: "No link on this one.", locale: "en" });
+    const draft = await w.db.prepare("SELECT link_id, body FROM drafts WHERE body LIKE 'No link on this one%'").first<{ link_id: string | null; body: string }>();
+    expect(draft?.link_id).toBeNull();
+    expect(draft?.body).not.toMatch(/\/r\/mkt_/);
+  });
+
+  it("rejects an empty body without creating anything", async () => {
+    const w = newWorker();
+    const before = await w.db.prepare("SELECT COUNT(*) AS n FROM links").first<{ n: number }>();
+    const res = await w.postForm("/compose", { productId: "prod_quirky", body: "   ", createLink: "on" });
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toMatch(/body/i);
+    const after = await w.db.prepare("SELECT COUNT(*) AS n FROM links").first<{ n: number }>();
+    expect(after?.n).toBe(before?.n);
+  });
+
+  it("rejects an unknown product without creating a link", async () => {
+    const w = newWorker();
+    const res = await w.postForm("/compose", { productId: "nope", body: "Text.", createLink: "on" });
+    expect(res.status).toBe(302);
+    const links = await w.db.prepare("SELECT COUNT(*) AS n FROM links").first<{ n: number }>();
+    expect(links?.n).toBe(0);
+  });
+
+  it("escapes a hostile product name and never emits a live javascript href", async () => {
+    const w = newWorker();
+    w.db.exec(`UPDATE products SET name = '<img src=x onerror=alert(1)>', url = 'javascript:alert(1)' WHERE id = 'prod_quirky'`);
+    const html = await (await w.get("/compose")).text();
+    expect(html).not.toContain("<img src=x");
+    expect(html).not.toContain('href="javascript:');
+  });
+});

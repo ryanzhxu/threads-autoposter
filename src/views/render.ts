@@ -51,6 +51,7 @@ function generationPill(mode: Draft["generationMode"]): string {
 function nav(active: string): string {
   const items = [
     ["/", "Overview"],
+    ["/compose", "Compose"],
     ["/traffic", "Traffic"],
     ["/products", "Products"],
     ["/links", "Links"],

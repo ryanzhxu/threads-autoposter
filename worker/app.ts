@@ -1,4 +1,5 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
+import { renderComposePage } from "../src/views/compose.js";
 import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
@@ -452,6 +453,53 @@ export class WorkerApp {
         }
       }));
     }
+    if (request.method === "GET" && path === "/compose") {
+      return html(renderComposePage({
+        appName,
+        products: await new TrafficRepository(this.env.DB).listProducts(),
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
+    }
+
+    if (request.method === "POST" && path === "/compose") {
+      const input = await form(request);
+      const body = String(input.get("body") ?? "").trim();
+      if (!body) return redirect("/compose?flash=Body%20cannot%20be%20empty.");
+
+      const traffic = new TrafficRepository(this.env.DB);
+      const product = (await traffic.listProducts()).find((p) => p.id === String(input.get("productId") ?? ""));
+      if (!product) return redirect("/compose?flash=Pick%20a%20product%20from%20the%20list.");
+
+      let linkId: string | null = null;
+      let finalBody = body;
+
+      if (input.get("createLink")) {
+        try {
+          const link = await new LinkRepository(this.env.DB).createLink({
+            productId: product.id,
+            destinationUrl: product.url,
+            utmSource: "threads",
+            utmMedium: "social",
+            utmCampaign: product.slug
+          });
+          linkId = link.id;
+          finalBody = `${body}\n\n${this.env.APP_URL.replace(/\/$/, "")}/r/${link.code}`;
+        } catch (error) {
+          return redirect(`/compose?flash=${encodeURIComponent(`Could not create the link: ${String((error as Error)?.message ?? error)}`)}`);
+        }
+      }
+
+      const draft = await drafts.saveDraft({
+        body: finalBody,
+        sourceUrl: product.url,
+        productId: product.id,
+        linkId,
+        locale: String(input.get("locale") ?? "en")
+      });
+
+      return redirect(`/drafts?draftId=${draft.id}&flash=${encodeURIComponent("Draft saved. Approve it on the home page before it can publish.")}`);
+    }
+
     if (request.method === "GET" && path === "/traffic") {
       const traffic = new TrafficRepository(this.env.DB);
       const days = 30;
