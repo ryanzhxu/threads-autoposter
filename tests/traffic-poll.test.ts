@@ -42,6 +42,9 @@ describe("shouldPollNow", () => {
   it("skips a source polled within the hour", () => {
     expect(shouldPollNow("2026-08-31T09:30:00.000Z", NOW)).toBe(false);
   });
+  it("polls a source with an unparseable last_polled_at, rather than wedging forever", () => {
+    expect(shouldPollNow("not-a-date", NOW)).toBe(true);
+  });
 });
 
 describe("pollAllTrafficSources", () => {
@@ -91,6 +94,32 @@ describe("pollAllTrafficSources", () => {
     expect(rows.map((r) => r.metric).sort()).toEqual(["plays", "signups"]);
   });
 
+  // listActiveSources orders by (product_id, kind), so "app_endpoint" sorts
+  // before "cloudflare_zone" and is processed FIRST. A catch wrapped around the
+  // whole loop instead of each source would let an earlier failure abort the
+  // later, otherwise-healthy source too. Failing the first-processed source
+  // here, and asserting the second still succeeds, is what actually exercises
+  // per-source isolation.
+  it("keeps polling a later source after the earlier-processed one fails", async () => {
+    addSource("src_app", "app_endpoint", '{"statsUrl":"https://quirky.gg/_marketing/stats","tokenVar":"QUIRKY_STATS_TOKEN"}');
+    addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
+
+    const fetchImpl = vi.fn(async (url: string) =>
+      url.includes("cloudflare")
+        ? new Response(JSON.stringify(cfPayload), { status: 200 })
+        : new Response("boom", { status: 503 })
+    ) as unknown as typeof fetch;
+
+    const summary = await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    expect(summary.succeeded).toBe(1);
+    expect(summary.failed).toBe(1);
+    const rows = await repo.listDaily("prod_quirky", "2026-08-01");
+    expect(rows.map((r) => r.metric).sort()).toEqual(["pageviews", "requests", "unique_visitors"]);
+    const cfSource = (await repo.listActiveSources()).find((s) => s.id === "src_cf");
+    expect(cfSource?.lastPolledAt).toBe(NOW.toISOString());
+  });
+
   it("records the error on the failing source and writes no zero rows for it", async () => {
     addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
     const fetchImpl = vi.fn(async () => new Response("boom", { status: 503 })) as unknown as typeof fetch;
@@ -131,5 +160,19 @@ describe("pollAllTrafficSources", () => {
     await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
 
     expect((await repo.listActiveSources())[0].lastError).toMatch(/MISSING_VAR/);
+  });
+
+  it("fails an app source whose tokenVar names a non-string binding, rather than sending it as the token", async () => {
+    addSource("src_app", "app_endpoint", '{"statsUrl":"https://quirky.gg/_marketing/stats","tokenVar":"DB"}');
+    // DB is a real Env field, but it is bound to the D1Database object, not a
+    // string. tokenVar can name any Env field, so the lookup must reject a
+    // non-string hit rather than coercing it into an Authorization header.
+    const envWithDbBinding = { ...env, DB: db } as unknown as Env;
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+
+    await pollAllTrafficSources({ repo, env: envWithDbBinding, now: NOW, fetchImpl });
+
+    expect((await repo.listActiveSources())[0].lastError).toMatch(/DB/);
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });

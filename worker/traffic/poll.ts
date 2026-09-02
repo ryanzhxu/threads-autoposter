@@ -21,7 +21,11 @@ export interface PollDeps {
 
 export function shouldPollNow(lastPolledAt: string | null, now: Date): boolean {
   if (!lastPolledAt) return true;
-  return now.getTime() - Date.parse(lastPolledAt) >= HOUR_MS;
+  const last = Date.parse(lastPolledAt);
+  // A corrupt timestamp must not wedge a source forever. Poll it; the next
+  // success or failure write repairs the value.
+  if (Number.isNaN(last)) return true;
+  return now.getTime() - last >= HOUR_MS;
 }
 
 function isoDate(date: Date, dayOffset = 0): string {
@@ -50,9 +54,12 @@ async function fetchForSource(
   const tokenVar = source.config.tokenVar ?? "";
   // Per-source app tokens are looked up by name from traffic_sources.config_json
   // ("tokenVar"). A local cast here is the only loose typing this module needs;
-  // it keeps Env itself precisely typed for everything else.
-  const secrets = deps.env as unknown as Record<string, string | undefined>;
-  const token = secrets[tokenVar] ?? "";
+  // it keeps Env itself precisely typed for everything else. tokenVar can name
+  // any Env field, including a non-string binding (e.g. "DB"), so the runtime
+  // typeof guard is load-bearing, not a formality.
+  const secrets = deps.env as unknown as Record<string, unknown>;
+  const raw = secrets[tokenVar];
+  const token = typeof raw === "string" ? raw : "";
   if (!token) throw new Error(`Secret ${tokenVar || "(unnamed)"} is not set on the Worker`);
 
   const { points } = await fetchAppEndpointDaily({ statsUrl, token, since, fetchImpl: deps.fetchImpl });
