@@ -22,6 +22,11 @@ function mapDraft(row: Record<string, unknown>): Draft {
     sourceUrl: String(row.source_url), audience: String(row.audience), tone: String(row.tone), notes: String(row.notes),
     generationMode: String(row.generation_mode || "manual") as Draft["generationMode"],
     generationDetail: String(row.generation_detail || ""), lastGeneratedAt: row.last_generated_at ? String(row.last_generated_at) : null,
+    productId: row.product_id ? String(row.product_id) : null,
+    linkId: row.link_id ? String(row.link_id) : null,
+    locale: String(row.locale ?? ""),
+    approvedAt: row.approved_at ? String(row.approved_at) : null,
+    approvedBy: String(row.approved_by ?? ""),
     createdAt: String(row.created_at), updatedAt: String(row.updated_at)
   };
 }
@@ -68,20 +73,41 @@ export class D1DraftRepository implements AsyncDraftRepository {
     return row ? mapDraft(row) : null;
   }
 
-  async saveDraft(input: { id?: string; title?: string; prompt?: string; body: string; hashtags?: string; sourceUrl?: string; audience?: string; tone?: string; notes?: string; status?: "draft" | "ready"; generationMode?: Draft["generationMode"]; generationDetail?: string }): Promise<Draft> {
+  async saveDraft(input: { id?: string; title?: string; prompt?: string; body: string; hashtags?: string; sourceUrl?: string; audience?: string; tone?: string; notes?: string; status?: "draft" | "ready"; generationMode?: Draft["generationMode"]; generationDetail?: string; productId?: string | null; linkId?: string | null; locale?: string }): Promise<Draft> {
     const id = input.id ?? crypto.randomUUID();
     const title = input.title?.trim() || input.body.trim().split(/[.!?\n]/)[0]?.slice(0, 72) || "Untitled draft";
     await this.db.prepare(`
-      INSERT INTO drafts (id, title, prompt, status, body, hashtags, source_url, audience, tone, notes, generation_mode, generation_detail, last_generated_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      INSERT INTO drafts (id, title, prompt, status, body, hashtags, source_url, audience, tone, notes, generation_mode, generation_detail, last_generated_at, product_id, link_id, locale, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, prompt=excluded.prompt, status=excluded.status, body=excluded.body,
-        hashtags=excluded.hashtags, source_url=excluded.source_url, audience=excluded.audience, tone=excluded.tone, notes=excluded.notes, generation_mode=excluded.generation_mode, generation_detail=excluded.generation_detail, updated_at=CURRENT_TIMESTAMP
-    `).bind(id, title, input.prompt?.trim() ?? "", input.status ?? (input.body.trim() ? "ready" : "draft"), input.body.trim(), input.hashtags?.trim() ?? "", input.sourceUrl?.trim() ?? "", input.audience?.trim() ?? "", input.tone?.trim() ?? "", input.notes?.trim() ?? "", input.generationMode ?? "manual", input.generationDetail ?? "").run();
+        hashtags=excluded.hashtags, source_url=excluded.source_url, audience=excluded.audience, tone=excluded.tone, notes=excluded.notes, generation_mode=excluded.generation_mode, generation_detail=excluded.generation_detail,
+        product_id=excluded.product_id, link_id=excluded.link_id, locale=excluded.locale, approved_at=NULL, approved_by='', updated_at=CURRENT_TIMESTAMP
+    `).bind(id, title, input.prompt?.trim() ?? "", input.status ?? (input.body.trim() ? "ready" : "draft"), input.body.trim(), input.hashtags?.trim() ?? "", input.sourceUrl?.trim() ?? "", input.audience?.trim() ?? "", input.tone?.trim() ?? "", input.notes?.trim() ?? "", input.generationMode ?? "manual", input.generationDetail ?? "", input.productId ?? null, input.linkId ?? null, input.locale ?? "").run();
     return (await this.getDraft(id)) as Draft;
   }
 
   async deleteDraft(id: string): Promise<void> {
     await this.db.prepare("DELETE FROM drafts WHERE id = ?").bind(id).run();
+  }
+
+  async approveDraft(id: string, approvedBy: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE drafts SET approved_at = ?, approved_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+      .bind(new Date().toISOString(), approvedBy, id)
+      .run();
+  }
+
+  async revokeApproval(id: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE drafts SET approved_at = NULL, approved_by = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+      .bind(id)
+      .run();
+  }
+
+  // Called immediately after a publish job is created. Approval authorizes ONE
+  // publish; the operator's standing rule is that it never carries to the next.
+  async consumeApproval(id: string): Promise<void> {
+    await this.revokeApproval(id);
   }
 }
 

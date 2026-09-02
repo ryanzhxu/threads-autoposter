@@ -17,6 +17,11 @@ export interface Draft {
   generationMode: DraftGenerationMode;
   generationDetail: string;
   lastGeneratedAt: string | null;
+  productId: string | null;
+  linkId: string | null;
+  locale: string;
+  approvedAt: string | null;
+  approvedBy: string;
   createdAt: string;
   updatedAt: string;
 }
