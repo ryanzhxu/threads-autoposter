@@ -32,6 +32,30 @@ alongside the Worker.
   repo. The live Render service still needs to be suspended by hand — see
   step 1 below.
 
+## Read this before running any command below
+
+**Do not rename the Worker, the D1 database, or either queue.** They stay
+`threads-autoposter` on purpose. Only `vars.APP_NAME` was changed, to
+`"Flywheel"` — that is a display string, nothing else.
+
+- The Worker `name`, the D1 `database_name`, and both queue names
+  (`threads-autoposter-publish`, `threads-autoposter-publish-dlq`) are
+  deliberately still `threads-autoposter`. This is not a rename someone
+  forgot to finish. Do not change them.
+- Renaming the Worker does not rename anything. It deploys a **second**
+  Worker. The old one keeps its one-minute cron running against the same D1,
+  so both Workers publish, and the live @quirky.gg account gets duplicate
+  posts. That would also breach the operator's standing draft-only rule.
+- The Worker name also sets the workers.dev URL, which is registered inside
+  the Meta app as `THREADS_REDIRECT_URI`. Renaming breaks Threads OAuth until
+  the callback is re-registered and all four secrets are set on the new
+  Worker.
+- Cloudflare cannot rename a D1 database or a queue at all. `database_name` is
+  cosmetic anyway — `database_id` is what actually binds.
+- The permanent fix, if the `threads-autoposter` name bothers you, is a
+  custom domain. That makes the Worker's internal name invisible and survives
+  any future rename.
+
 ## 2. What you must do, in order
 
 Run these from the repo root, on this branch (`phase-1-traffic`), after
@@ -113,7 +137,7 @@ npx wrangler deploy
 Confirm dry-run is still on:
 
 ```bash
-npx wrangler d1 execute threads-autoposter --remote --command "SELECT key, value FROM app_settings WHERE key LIKE '%ry%un%'"
+npx wrangler d1 execute threads-autoposter --remote --command "SELECT key, value FROM app_settings WHERE key = 'dryRunMode'"
 ```
 
 No row is expected, and no row means dry-run is ON — the settings repository
@@ -196,7 +220,8 @@ misalign with the Cloudflare-tier rows for the same day.
 
 `by_attribution` is keyed by short-link code — the same `code` value stored in
 the `links` table and passed through as a UTM parameter on the tagged link.
-This is what closes the chain from a specific post to a specific signup.
+This is what closes the chain from a specific post to a specific signup
+(parsed today but not yet persisted — see Known follow-ups).
 
 ## 5. Known follow-ups
 
