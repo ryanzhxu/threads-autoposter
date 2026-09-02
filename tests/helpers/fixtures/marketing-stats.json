@@ -1,0 +1,15 @@
+{
+  "product": "quirky",
+  "days": [
+    {
+      "date": "2026-08-30",
+      "metrics": { "signups": 9, "plays": 288 },
+      "by_attribution": { "mkt_a1b2c3": { "signups": 2 } }
+    },
+    {
+      "date": "2026-08-31",
+      "metrics": { "signups": 12, "plays": 340 },
+      "by_attribution": { "mkt_a1b2c3": { "signups": 3 }, "mkt_d4e5f6": { "signups": 1 } }
+    }
+  ]
+}
