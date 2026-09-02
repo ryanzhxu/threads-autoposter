@@ -1,5 +1,6 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
 import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
+import { renderTrafficPage } from "../src/views/traffic.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
 import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
 import { WorkerThreadsClient } from "./threads.js";
@@ -410,6 +411,24 @@ export class WorkerApp {
           failingSources: sources.filter((source) => source.lastError).length
         }
       }));
+    }
+    if (request.method === "GET" && path === "/traffic") {
+      const traffic = new TrafficRepository(this.env.DB);
+      const days = 30;
+      const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+      const allSources = await traffic.listActiveSources();
+
+      const products = [];
+      for (const product of await traffic.listProducts()) {
+        const metrics = [...new Set((await traffic.listDaily(product.id, since)).map((p) => p.metric))];
+        const series: Record<string, Array<{ date: string; value: number | null }>> = {};
+        for (const metric of metrics) {
+          series[metric] = await traffic.seriesFor(product.id, metric, since);
+        }
+        products.push({ product, series, sources: allSources.filter((s) => s.productId === product.id) });
+      }
+
+      return html(renderTrafficPage({ appName, products, days, flash: url.searchParams.get("flash") ?? undefined }));
     }
     if (request.method === "GET" && path === "/drafts") {
       const current = await settings.getSettings();
