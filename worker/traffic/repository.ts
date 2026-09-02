@@ -105,8 +105,10 @@ export class TrafficRepository {
       .run();
   }
 
-  // last_polled_at is deliberately not touched. It means "last time this source
-  // returned data", so the dashboard can say how stale a failing source is.
+  // last_polled_at is deliberately not touched. It records the last poll that
+  // completed without error, not the last poll that returned data — a poll can
+  // succeed with zero points, so the dashboard can say how stale a failing
+  // source is, but "ok" with a fresh timestamp does not guarantee fresh data.
   async recordSourceFailure(sourceId: string, at: string, message: string): Promise<void> {
     await this.db
       .prepare("UPDATE traffic_sources SET last_error = ?, updated_at = ? WHERE id = ?")

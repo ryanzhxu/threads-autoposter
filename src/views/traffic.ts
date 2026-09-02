@@ -106,7 +106,7 @@ function sourceBlock(sources: TrafficSource[]): string {
   }
 
   return `<table class="table">
-    <thead><tr><th>Source</th><th>Tier</th><th>Last data</th><th>State</th></tr></thead>
+    <thead><tr><th>Source</th><th>Tier</th><th>Last poll</th><th>State</th></tr></thead>
     <tbody>
       ${sources
         .map(
