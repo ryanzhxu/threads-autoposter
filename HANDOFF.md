@@ -82,7 +82,7 @@ Find the zone tag (Cloudflare now labels it "Zone ID") on the quirky.gg zone's
 Overview page in the dashboard, right-hand sidebar. You will substitute it
 into the `traffic_sources` insert in Step 5.
 
-### Step 3 — Apply migrations 0004 through 0009 to the remote D1
+### Step 3 — Apply migrations 0004 through 0010 to the remote D1
 
 ```bash
 npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0004_products_and_traffic.sql)"
@@ -90,20 +90,21 @@ npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/
 npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0006_workflow.sql)"
 npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0008_approval_hardening.sql)"
 npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0009_blocked.sql)"
+npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0010_job_snapshot.sql)"
 ```
 
 Apply them in this order. There is no `migrations/0007_*.sql` file — that
 number was skipped on purpose so `0009_blocked.sql` would sort after
 `0008_approval_hardening.sql`, never before it; the gap is harmless.
 
-All five migrations are additive only — new tables, columns, and triggers,
+All six migrations are additive only — new tables, columns, and triggers,
 never a change to existing data. `0004`, `0005`, and `0009` are fully safe to
-re-run (`CREATE TABLE`/`CREATE INDEX ... IF NOT EXISTS`). `0006`'s `ALTER
-TABLE ... ADD COLUMN` statements are not: SQLite has no `ADD COLUMN IF NOT
-EXISTS`, so re-running `0006` after it already succeeded fails with "duplicate
-column name" on the first `ALTER TABLE` — re-run only if it failed before any
-column was added. `0008` and `0009`'s triggers/tables are safe to re-run
-either way.
+re-run (`CREATE TABLE`/`CREATE INDEX ... IF NOT EXISTS`). `0006`'s and
+`0010`'s `ALTER TABLE ... ADD COLUMN` statements are not: SQLite has no `ADD
+COLUMN IF NOT EXISTS`, so re-running either after it already succeeded fails
+with "duplicate column name" on the first `ALTER TABLE` — re-run only if it
+failed before any column was added. `0008` and `0009`'s triggers/tables are
+safe to re-run either way.
 
 **Warning:** `wrangler d1 execute --remote --file=` fails with authentication
 error 10000. You must use `--command "$(cat ...)"` for anything remote. The

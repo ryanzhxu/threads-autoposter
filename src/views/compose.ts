@@ -1,5 +1,4 @@
 import { escapeHtml, renderPage, safeHref } from "./render.js";
-import { splitThreadSegments } from "../lib/text.js";
 import type { Product } from "../../worker/traffic/repository.js";
 
 export interface ComposePageInput {
@@ -11,7 +10,6 @@ export interface ComposePageInput {
 
 export function renderComposePage(input: ComposePageInput): string {
   const body = input.body ?? "";
-  const segments = body.trim() ? splitThreadSegments(body, "") : [];
 
   const productOptions = input.products
     .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} — ${escapeHtml(p.url)}</option>`)
@@ -34,15 +32,6 @@ export function renderComposePage(input: ComposePageInput): string {
           <p><label><input type="checkbox" name="createLink" checked /> Create a tracked short link and append it</label></p>
           <div class="actions"><button class="button" type="submit">Save as draft</button></div>
         </form>`}
-      </article>
-      <article class="card" style="margin-top:18px;">
-        <h2>Thread preview</h2>
-        ${segments.length === 0 ? `<p class="muted">Segments appear here after you save. Threads splits long posts, and this is where you check the split before it goes out.</p>` : ""}
-        ${segments.map((segment, index) => `
-          <div style="padding:10px 0; border-bottom:1px solid var(--line);">
-            <p class="muted mono">${index + 1} of ${segments.length}</p>
-            <p>${escapeHtml(segment)}</p>
-          </div>`).join("")}
       </article>
       <article class="card" style="margin-top:18px;">
         <h2>Products</h2>

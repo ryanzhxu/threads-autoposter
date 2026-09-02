@@ -67,6 +67,8 @@ export interface PublishJob {
   scheduleId: string | null;
   contentSnapshot: string;
   segmentsJson: string;
+  hashtagsSnapshot: string | null;
+  mediaUrlSnapshot: string | null;
   status: JobStatus;
   mode: "manual" | "scheduled";
   errorMessage: string;

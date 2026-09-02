@@ -285,4 +285,19 @@ describe("migrations", () => {
     const row = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='blocked_publishes'").first<{ name: string }>();
     expect(row?.name).toBe("blocked_publishes");
   });
+
+  it("adds the nullable snapshot columns to publish_jobs", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const cols = await db.prepare("PRAGMA table_info(publish_jobs)").all<{ name: string }>();
+    const names = cols.results.map((c) => c.name);
+    expect(names).toContain("hashtags_snapshot");
+    expect(names).toContain("media_url_snapshot");
+  });
+
+  it("re-running 0010 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
 });

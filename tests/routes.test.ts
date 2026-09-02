@@ -405,6 +405,40 @@ describe("the composer", () => {
   });
 });
 
+// Composing a post sets productId, linkId, and locale on the draft. The
+// legacy /drafts editor (POST /drafts/save) only ever sends
+// title/prompt/body/hashtags/etc - never those three - so saveDraft must
+// leave them alone on an edit rather than wipe them, or editing a composed
+// draft there would silently sever the draft->link->clicks join the home
+// worklist depends on.
+describe("editing through the legacy draft editor preserves composer linkage", () => {
+  it("POST /drafts/save with only a changed body keeps productId, linkId, and locale, and still revokes approval", async () => {
+    const w = newWorker();
+    await w.postForm("/compose", { productId: "prod_quirky", body: "Original composed body.", locale: "yue", createLink: "on" });
+    const composed = await w.db.prepare("SELECT * FROM drafts WHERE body LIKE 'Original composed body%'").first<Record<string, unknown>>();
+    const draftId = String(composed?.id);
+    expect(composed?.product_id).toBe("prod_quirky");
+    expect(composed?.link_id).not.toBeNull();
+    expect(composed?.locale).toBe("yue");
+
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+    const approved = await w.db.prepare("SELECT approved_at FROM drafts WHERE id = ?").bind(draftId).first<{ approved_at: string | null }>();
+    expect(approved?.approved_at).not.toBeNull();
+
+    // The legacy editor form: only id and body change hands, exactly like the
+    // real /drafts page form.
+    await w.postForm("/drafts/save", { id: draftId, body: "Only the body changed now." });
+
+    const after = await w.db.prepare("SELECT * FROM drafts WHERE id = ?").bind(draftId).first<Record<string, unknown>>();
+    expect(after?.body).toBe("Only the body changed now.");
+    expect(after?.product_id).toBe(composed?.product_id);
+    expect(after?.link_id).toBe(composed?.link_id);
+    expect(after?.locale).toBe("yue");
+    // Editing a draft still revokes its approval - that rule must not weaken.
+    expect(after?.approved_at).toBeNull();
+  });
+});
+
 describe("the home worklist", () => {
   it("lists an unapproved draft with an approve action", async () => {
     const w = newWorker();

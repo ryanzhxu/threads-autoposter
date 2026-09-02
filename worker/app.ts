@@ -101,7 +101,16 @@ export class WorkerApp {
 
     const segments = splitThreadSegments(draft.body, ""); // tag now rides on topic_tag, not the text
     const id = crypto.randomUUID();
-    await this.jobs.createJob({ id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments), mode, scheduledFor });
+    // Freeze hashtags and the promo clip at enqueue time, same as segments
+    // above. Without this, editing the draft after it is queued (which
+    // revokes approval, but the already-queued job keeps running) would
+    // publish the approved body with different hashtags or a different clip
+    // than what was actually approved.
+    await this.jobs.createJob({
+      id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments),
+      hashtagsSnapshot: draft.hashtags, mediaUrlSnapshot: this.mediaUrlForDraft(draft) ?? null,
+      mode, scheduledFor
+    });
     try {
       await this.drafts.consumeApproval(draft.id);
     } catch (error) {
@@ -181,8 +190,13 @@ export class WorkerApp {
       } else if (schedule && !schedule.autoPublish) {
         await this.jobs.markCompleted(job.id, "simulated", { providerPostId: `hold-${job.id.slice(0, 8)}`, publishedUrl: "", errorMessage: "Schedule fired, but auto-publish is disabled for this schedule.", finishedAt: new Date().toISOString() });
       } else {
-        const mediaUrl = this.mediaUrlForDraft(draft);
-        const result = await this.threads.publishThread(connection.accessToken, segments, mediaUrl, draft.hashtags);
+        // Prefer what was frozen at enqueue time. A NULL snapshot means this
+        // job predates migration 0010 (or the migration has not been applied
+        // yet) - fall back to the live draft so old and in-flight rows keep
+        // publishing exactly as they did before this snapshot existed.
+        const mediaUrl = job.mediaUrlSnapshot ?? this.mediaUrlForDraft(draft);
+        const hashtags = job.hashtagsSnapshot ?? draft.hashtags;
+        const result = await this.threads.publishThread(connection.accessToken, segments, mediaUrl, hashtags);
         await this.jobs.markCompleted(job.id, "published", { providerPostId: result.postId, publishedUrl: result.permalink, errorMessage: "", finishedAt: new Date().toISOString() });
       }
     } catch (error) {
