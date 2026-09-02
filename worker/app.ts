@@ -136,6 +136,21 @@ export class WorkerApp {
           // schedule would silently cancel a post the operator meant to send.
           // It stays due and publishes on the next tick after approval.
           blocked.push(draft.id);
+          // The cron runs every minute, so a draft left unapproved would
+          // otherwise get a fresh row every tick forever. Approving the
+          // draft deletes every row for it (see the approve route below),
+          // so "a row already exists" means "still unresolved" - skip the
+          // insert rather than pile up duplicates for the same block.
+          const existing = await this.env.DB
+            .prepare("SELECT 1 FROM blocked_publishes WHERE draft_id = ? LIMIT 1")
+            .bind(draft.id)
+            .first();
+          if (!existing) {
+            await this.env.DB
+              .prepare("INSERT INTO blocked_publishes (draft_id, schedule_id, blocked_at) VALUES (?, ?, ?)")
+              .bind(draft.id, schedule.id, nowIso)
+              .run();
+          }
           continue;
         }
       }
@@ -452,6 +467,10 @@ export class WorkerApp {
         .sort((a, b) => a - b)[0];
 
       const needsApproval = allDrafts.filter((d) => !d.approvedAt && d.body.trim());
+      const blockedRows = await this.env.DB
+        .prepare("SELECT DISTINCT draft_id FROM blocked_publishes ORDER BY blocked_at DESC LIMIT 50")
+        .all<{ draft_id: string }>();
+      const blockedDraftIds = blockedRows.results.map((r) => String(r.draft_id));
       const codeByDraft = new Map(linkRows.results.map((r) => [String(r.draft_id), String(r.code)]));
       const recent = recentJobs.map((job) => {
         const code = codeByDraft.get(job.draftId);
@@ -466,10 +485,7 @@ export class WorkerApp {
         dryRunMode: currentSettings.dryRunMode,
         isConnected: Boolean(threadsConnection?.accessToken),
         needsApproval,
-        // The cron only logs a blocked schedule today; nothing in the database
-        // records it yet, so this stays empty until Task 7 adds the table that
-        // fills it in. The render path that highlights a blocked draft stays wired.
-        blockedDraftIds: [],
+        blockedDraftIds,
         upcoming: allSchedules.filter((s) => s.isActive).slice(0, 5),
         recent,
         traffic: {
@@ -667,6 +683,7 @@ export class WorkerApp {
       const draft = await drafts.getDraft(approveDraft[1]);
       if (!draft || !draft.body.trim()) return redirect("/?flash=Cannot%20approve%20an%20empty%20draft.");
       await drafts.approveDraft(draft.id, "operator");
+      await this.env.DB.prepare("DELETE FROM blocked_publishes WHERE draft_id = ?").bind(draft.id).run();
       return redirect("/?flash=Approved.%20It%20can%20publish%20once.");
     }
     const publishNow = path.match(/^\/drafts\/([^/]+)\/publish-now$/);

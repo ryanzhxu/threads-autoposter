@@ -154,4 +154,20 @@ describe("scheduled publishing respects approval", () => {
     const row = await w.db.prepare("SELECT is_active FROM schedules WHERE id = ?").bind("s1").first<{ is_active: number }>();
     expect(row?.is_active).toBe(0);
   });
+
+  it("records a blocked schedule so the operator can see it", async () => {
+    const w = createTestWorker();
+    const past = "2026-09-02T11:00:00.000Z";
+    w.db.exec(`INSERT INTO drafts (id, title, body, created_at, updated_at) VALUES ('d_b','B','unapproved body','t','t')`);
+    w.db.exec(`INSERT INTO schedules (id, draft_id, label, schedule_type, run_at, weekdays, time_of_day, time_zone, is_active, auto_publish, next_run_at, created_at, updated_at)
+               VALUES ('s_b','d_b','l','once','${past}','','09:00','UTC',1,1,'${past}','t','t')`);
+
+    await w.app.enqueueDueSchedules("2026-09-02T12:00:00.000Z");
+
+    const row = await w.db.prepare("SELECT draft_id FROM blocked_publishes WHERE draft_id = 'd_b'").first<{ draft_id: string }>();
+    expect(row?.draft_id).toBe("d_b");
+
+    const html = await (await w.get("/")).text();
+    expect(html).toMatch(/blocked/i);
+  });
 });

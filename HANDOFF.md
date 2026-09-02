@@ -82,15 +82,28 @@ Find the zone tag (Cloudflare now labels it "Zone ID") on the quirky.gg zone's
 Overview page in the dashboard, right-hand sidebar. You will substitute it
 into the `traffic_sources` insert in Step 5.
 
-### Step 3 — Apply migrations 0004 and 0005 to the remote D1
+### Step 3 — Apply migrations 0004 through 0009 to the remote D1
 
 ```bash
 npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0004_products_and_traffic.sql)"
 npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0005_links.sql)"
+npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0006_workflow.sql)"
+npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0008_approval_hardening.sql)"
+npx wrangler d1 execute threads-autoposter --remote --command "$(cat migrations/0009_blocked.sql)"
 ```
 
-Both migrations are additive only (`CREATE TABLE IF NOT EXISTS`) — safe to
-re-run if a step fails partway.
+Apply them in this order. There is no `migrations/0007_*.sql` file — that
+number was skipped on purpose so `0009_blocked.sql` would sort after
+`0008_approval_hardening.sql`, never before it; the gap is harmless.
+
+All five migrations are additive only — new tables, columns, and triggers,
+never a change to existing data. `0004`, `0005`, and `0009` are fully safe to
+re-run (`CREATE TABLE`/`CREATE INDEX ... IF NOT EXISTS`). `0006`'s `ALTER
+TABLE ... ADD COLUMN` statements are not: SQLite has no `ADD COLUMN IF NOT
+EXISTS`, so re-running `0006` after it already succeeded fails with "duplicate
+column name" on the first `ALTER TABLE` — re-run only if it failed before any
+column was added. `0008` and `0009`'s triggers/tables are safe to re-run
+either way.
 
 **Warning:** `wrangler d1 execute --remote --file=` fails with authentication
 error 10000. You must use `--command "$(cat ...)"` for anything remote. The
@@ -173,6 +186,21 @@ npx wrangler d1 execute threads-autoposter --remote --command "SELECT date, metr
 Expect `src_quirky_zone` to have a `last_polled_at` and a null `last_error`,
 and `traffic_daily` to hold pageview rows. If `last_error` is set, read it —
 it names the exact failure cause.
+
+## Approval is now required
+
+As of phase 1.5, nothing publishes without an approval on the home page, and
+an approval covers exactly one post. This is deliberate, not a bug.
+
+The eighteen live `orbit-handoff%` campaign drafts were never backfilled with
+an approval, on purpose — see section `§6` of the phase 1.5 spec. That means
+none of them can publish, by schedule or by publish-now, until someone opens
+the home page and approves each one. If a schedule fires for one of them
+before that happens, the schedule is left untouched (it stays due and fires
+again on the next tick), and the draft is not silently dropped: it now shows
+on the home page under "Needs approval" with a "blocked" pill, because a
+schedule fired and was refused. Nothing about this depends on reading logs
+anymore.
 
 ## 3. Before you trust the Cloudflare numbers
 

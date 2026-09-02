@@ -278,4 +278,11 @@ describe("migrations", () => {
     expect(row?.status).toBe("published");
     expect(row?.draft_id).toBe(draftId);
   });
+
+  it("creates the blocked_publishes table", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const row = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='blocked_publishes'").first<{ name: string }>();
+    expect(row?.name).toBe("blocked_publishes");
+  });
 });
