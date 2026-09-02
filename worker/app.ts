@@ -5,6 +5,7 @@ import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1Sett
 import { WorkerThreadsClient } from "./threads.js";
 import { TrafficRepository } from "./traffic/repository.js";
 import { pollAllTrafficSources } from "./traffic/poll.js";
+import { LinkRepository, buildDestination } from "./links.js";
 import type { Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
@@ -253,6 +254,30 @@ export class WorkerApp {
       return this.env.ASSETS.fetch(new Request(assetUrl, request));
     }
     if (path === "/healthz") return Response.json({ ok: true, app: this.env.APP_NAME, now: new Date().toISOString() });
+
+    // Short-link redirect. Placed before every authenticated route because it is
+    // public by design: the code is the only credential a reader ever has.
+    const shortCode = path.match(/^\/r\/(mkt_[a-z0-9]+)$/);
+    if (request.method === "GET" && shortCode) {
+      const linkRepo = new LinkRepository(this.env.DB);
+      const link = await linkRepo.getByCode(shortCode[1]);
+      if (!link) return new Response("Unknown link", { status: 404 });
+
+      // Recording must never delay or break the redirect. A lost click is a
+      // smaller failure than a dead link in a live post.
+      try {
+        await linkRepo.recordClick(
+          link.id,
+          new Date().toISOString(),
+          request.headers.get("referer") ?? "",
+          request.headers.get("cf-ipcountry") ?? ""
+        );
+      } catch (error) {
+        console.error("click record failed", error);
+      }
+
+      return Response.redirect(buildDestination(link), 302);
+    }
 
     if (path === "/api/schedule-feed") {
       // Read-only feed for quirky.gg/stats. Gated by STATS_KEY so post text and the

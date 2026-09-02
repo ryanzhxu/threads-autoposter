@@ -93,4 +93,16 @@ describe("migrations", () => {
     applyAllMigrations(db);
     expect(() => applyAllMigrations(db)).not.toThrow();
   });
+
+  it("creates the link tables and enforces a unique code", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const insert = "INSERT INTO links (id, code, product_id, destination_url, created_at) VALUES (?, ?, ?, ?, ?)";
+    await db.prepare(insert).bind("l1", "mkt_aaa111", "prod_quirky", "https://quirky.gg", "t").run();
+
+    await expect(
+      db.prepare(insert).bind("l2", "mkt_aaa111", "prod_quirky", "https://quirky.gg", "t").run()
+    ).rejects.toThrow();
+  });
 });
