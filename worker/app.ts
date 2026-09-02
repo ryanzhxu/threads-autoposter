@@ -469,13 +469,21 @@ export class WorkerApp {
       }
 
       const now = new Date().toISOString();
-      await this.env.DB.prepare(
-        `INSERT INTO products (id, slug, name, url, status, positioning, icp, locales, asset_path, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'active', ?, '', ?, '', ?, ?)`
-      ).bind(
-        crypto.randomUUID(), slug, input.get("name") || slug, rawUrl,
-        input.get("positioning") ?? "", input.get("locales") ?? "", now, now
-      ).run();
+      try {
+        await this.env.DB.prepare(
+          `INSERT INTO products (id, slug, name, url, status, positioning, icp, locales, asset_path, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'active', ?, '', ?, '', ?, ?)`
+        ).bind(
+          crypto.randomUUID(), slug, input.get("name") || slug, rawUrl,
+          input.get("positioning") ?? "", input.get("locales") ?? "", now, now
+        ).run();
+      } catch (error) {
+        const message = String((error as Error)?.message ?? error);
+        const friendly = /UNIQUE constraint failed/i.test(message)
+          ? `Slug "${slug}" is already in use.`
+          : `Could not add product: ${message}`;
+        return redirect(`/products?flash=${encodeURIComponent(friendly)}`);
+      }
       return redirect("/products?flash=Product%20added.");
     }
 
