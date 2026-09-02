@@ -226,4 +226,11 @@ export class D1PublishJobRepository implements PublishJobRepository {
   async markFailed(id: string, message: string, finishedAt: string): Promise<void> {
     await this.db.prepare("UPDATE publish_jobs SET status='failed', error_message=?, finished_at=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(message, finishedAt, id).run();
   }
+
+  // Compensating delete for enqueueJob: if consumeApproval fails after the job
+  // row is created, the row must not outlive the approval it was created
+  // against, or it becomes a "queued" job nothing will ever pick up.
+  async deleteJob(id: string): Promise<void> {
+    await this.db.prepare("DELETE FROM publish_jobs WHERE id = ?").bind(id).run();
+  }
 }

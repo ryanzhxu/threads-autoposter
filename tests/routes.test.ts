@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LinkRepository } from "../worker/links.js";
+import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, type TestWorker } from "./helpers/worker.js";
 
@@ -269,7 +270,12 @@ describe("the approval gate", () => {
 
     const res = await w.postForm(`/drafts/${draftId}/publish-now`, {});
     expect(res.status).toBe(302);
-    expect(decodeURIComponent(res.headers.get("location") ?? "")).toMatch(/approv/i);
+    // Assert the exact flash the app-level gate produces, not a loose /approv/i
+    // match — the DB trigger's own raw message ("publish blocked: draft has no
+    // approval") also matches that regex, so a loose match would not notice if
+    // the publish-now catch block were loosened to swallow any error and this
+    // application gate stopped actually running.
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("Approval required before publishing.");
     expect(w.queueSends).toEqual([]);
   });
 
@@ -296,7 +302,35 @@ describe("the approval gate", () => {
     await w.postForm(`/drafts/${draftId}/publish-now`, {});
     expect(w.queueSends).toHaveLength(1);
 
-    await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    const second = await w.postForm(`/drafts/${draftId}/publish-now`, {});
     expect(w.queueSends).toHaveLength(1);
+    // Same reasoning as the first negative test: the exact gate flash, not a
+    // regex the DB trigger's raw error message could also satisfy.
+    expect(decodeURIComponent(second.headers.get("location") ?? "")).toContain("Approval required before publishing.");
+  });
+
+  it("rolls back the job row if consumeApproval fails, and never reaches the queue", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "consume approval will fail" });
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'consume approval will fail'").first<{ id: string }>())?.id as string;
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+
+    // Force consumeApproval to fail, simulating a transient D1 write error
+    // after the job row has already been created. enqueueJob's compensating
+    // delete must remove that row rather than leave a permanently "queued"
+    // job nothing will ever process.
+    const original = D1DraftRepository.prototype.consumeApproval;
+    D1DraftRepository.prototype.consumeApproval = async () => {
+      throw new Error("simulated D1 write failure");
+    };
+    try {
+      await expect(w.postForm(`/drafts/${draftId}/publish-now`, {})).rejects.toThrow("simulated D1 write failure");
+    } finally {
+      D1DraftRepository.prototype.consumeApproval = original;
+    }
+
+    const jobRow = await w.db.prepare("SELECT COUNT(*) AS c FROM publish_jobs WHERE draft_id = ?").bind(draftId).first<{ c: number }>();
+    expect(jobRow?.c).toBe(0);
+    expect(w.queueSends).toEqual([]);
   });
 });

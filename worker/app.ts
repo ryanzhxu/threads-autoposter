@@ -101,7 +101,16 @@ export class WorkerApp {
     const segments = splitThreadSegments(draft.body, ""); // tag now rides on topic_tag, not the text
     const id = crypto.randomUUID();
     await this.jobs.createJob({ id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments), mode, scheduledFor });
-    await this.drafts.consumeApproval(draft.id);
+    try {
+      await this.drafts.consumeApproval(draft.id);
+    } catch (error) {
+      // The job row must not outlive the approval it was created against.
+      // Ordering is forced: the DB trigger requires approval to still be set
+      // when the row is inserted, so consumption can only happen after.
+      // If it fails, undo the row rather than leave a job nothing will run.
+      await this.jobs.deleteJob(id).catch(() => {});
+      throw error;
+    }
     await this.env.PUBLISH_QUEUE.send({ jobId: id });
     return id;
   }
