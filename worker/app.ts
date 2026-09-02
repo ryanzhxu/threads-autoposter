@@ -129,10 +129,13 @@ export class WorkerApp {
           await this.enqueueJob(draft, "scheduled", schedule.id, schedule.nextRunAt);
           enqueued += 1;
         } catch (error) {
-          // One unapproved draft must not abandon the rest of the tick, and
-          // must not vanish. The home page surfaces `blocked` to the operator.
           if (!(error instanceof ApprovalRequiredError)) throw error;
+          // Leave the schedule untouched. markEnqueued would deactivate a
+          // 'once' schedule or advance a recurring one, so marking a blocked
+          // schedule would silently cancel a post the operator meant to send.
+          // It stays due and publishes on the next tick after approval.
           blocked.push(draft.id);
+          continue;
         }
       }
       await this.schedules.markEnqueued(schedule, nowIso);

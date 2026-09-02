@@ -80,4 +80,78 @@ describe("scheduled publishing respects approval", () => {
     expect(result.blocked).toEqual(["d_blocked"]);
     expect(w.queueSends).toHaveLength(1);
   });
+
+  it("does not deactivate a blocked 'once' schedule, and leaves its next_run_at alone", async () => {
+    const w = createTestWorker();
+    const now = "2026-09-02T12:00:00.000Z";
+    const past = "2026-09-02T11:00:00.000Z";
+
+    w.db.exec(`INSERT INTO drafts (id, title, body, created_at, updated_at) VALUES ('d_blocked','Blocked','no approval','t','t')`);
+    w.db.exec(`INSERT INTO schedules (id, draft_id, label, schedule_type, run_at, weekdays, time_of_day, time_zone, is_active, auto_publish, next_run_at, created_at, updated_at)
+               VALUES ('s1','d_blocked','l','once','${past}','','09:00','UTC',1,1,'${past}','t','t')`);
+
+    const result = await w.app.enqueueDueSchedules(now);
+    expect(result.blocked).toEqual(["d_blocked"]);
+    expect(result.enqueued).toBe(0);
+
+    const row = await w.db.prepare("SELECT is_active, next_run_at FROM schedules WHERE id = ?").bind("s1").first<{ is_active: number; next_run_at: string }>();
+    expect(row?.is_active).toBe(1);
+    expect(row?.next_run_at).toBe(past);
+  });
+
+  it("enqueues a blocked schedule on the next tick once its draft is approved", async () => {
+    const w = createTestWorker();
+    const past = "2026-09-02T11:00:00.000Z";
+    const firstTick = "2026-09-02T12:00:00.000Z";
+    const secondTick = "2026-09-02T12:01:00.000Z";
+
+    w.db.exec(`INSERT INTO drafts (id, title, body, created_at, updated_at) VALUES ('d_blocked','Blocked','no approval','t','t')`);
+    w.db.exec(`INSERT INTO schedules (id, draft_id, label, schedule_type, run_at, weekdays, time_of_day, time_zone, is_active, auto_publish, next_run_at, created_at, updated_at)
+               VALUES ('s1','d_blocked','l','once','${past}','','09:00','UTC',1,1,'${past}','t','t')`);
+
+    const firstResult = await w.app.enqueueDueSchedules(firstTick);
+    expect(firstResult.blocked).toEqual(["d_blocked"]);
+    expect(w.queueSends).toHaveLength(0);
+
+    w.db.exec(`UPDATE drafts SET approved_at = '${firstTick}', approved_by = 'ryan' WHERE id = 'd_blocked'`);
+
+    const secondResult = await w.app.enqueueDueSchedules(secondTick);
+    expect(secondResult.blocked).toEqual([]);
+    expect(secondResult.enqueued).toBe(1);
+    expect(w.queueSends).toHaveLength(1);
+  });
+
+  it("does not advance a blocked recurring schedule's next_run_at", async () => {
+    const w = createTestWorker();
+    const now = "2026-09-02T12:00:00.000Z";
+    const past = "2026-09-02T11:00:00.000Z";
+
+    w.db.exec(`INSERT INTO drafts (id, title, body, created_at, updated_at) VALUES ('d_blocked','Blocked','no approval','t','t')`);
+    w.db.exec(`INSERT INTO schedules (id, draft_id, label, schedule_type, run_at, weekdays, time_of_day, time_zone, is_active, auto_publish, next_run_at, created_at, updated_at)
+               VALUES ('s1','d_blocked','l','daily','','','09:00','UTC',1,1,'${past}','t','t')`);
+
+    const result = await w.app.enqueueDueSchedules(now);
+    expect(result.blocked).toEqual(["d_blocked"]);
+
+    const row = await w.db.prepare("SELECT is_active, next_run_at FROM schedules WHERE id = ?").bind("s1").first<{ is_active: number; next_run_at: string }>();
+    expect(row?.is_active).toBe(1);
+    expect(row?.next_run_at).toBe(past);
+  });
+
+  it("still marks a schedule whose draft has an empty body, same as before the fix", async () => {
+    const w = createTestWorker();
+    const now = "2026-09-02T12:00:00.000Z";
+    const past = "2026-09-02T11:00:00.000Z";
+
+    w.db.exec(`INSERT INTO drafts (id, title, body, created_at, updated_at) VALUES ('d_empty','Empty','   ','t','t')`);
+    w.db.exec(`INSERT INTO schedules (id, draft_id, label, schedule_type, run_at, weekdays, time_of_day, time_zone, is_active, auto_publish, next_run_at, created_at, updated_at)
+               VALUES ('s1','d_empty','l','once','${past}','','09:00','UTC',1,1,'${past}','t','t')`);
+
+    const result = await w.app.enqueueDueSchedules(now);
+    expect(result.blocked).toEqual([]);
+    expect(result.enqueued).toBe(0);
+
+    const row = await w.db.prepare("SELECT is_active FROM schedules WHERE id = ?").bind("s1").first<{ is_active: number }>();
+    expect(row?.is_active).toBe(0);
+  });
 });
