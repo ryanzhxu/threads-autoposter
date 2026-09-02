@@ -54,12 +54,21 @@ export function createTestD1(): TestD1 {
     exec: (sql: string) => database.exec(sql),
     close: () => database.close(),
     prepare: (sql: string) => new FakeStatement(database.prepare(sql)),
+    // Wrapped in a transaction so a mid-batch failure rolls back every
+    // statement already applied, matching D1's atomic batch semantics.
     batch: async (statements: D1PreparedStatement[]): Promise<D1Result[]> => {
       const results: D1Result[] = [];
-      for (const statement of statements) {
-        results.push(await statement.run());
+      database.exec("BEGIN");
+      try {
+        for (const statement of statements) {
+          results.push(await statement.run());
+        }
+        database.exec("COMMIT");
+        return results;
+      } catch (error) {
+        database.exec("ROLLBACK");
+        throw error;
       }
-      return results;
     }
   };
 }

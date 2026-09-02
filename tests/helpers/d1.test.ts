@@ -35,4 +35,47 @@ describe("test D1 adapter", () => {
     const all = await db.prepare("SELECT id FROM t ORDER BY id").all<{ id: string }>();
     expect(all.results.map((r) => r.id)).toEqual(["a", "b"]);
   });
+
+  it("holding two bound statements from the same prepared statement keeps their bindings independent", async () => {
+    const db = createTestD1();
+    // No unique constraint on n: a bind() that mutates and returns the same
+    // shared instance would make both `a` and `b` carry whichever value was
+    // bound last, so both inserts would silently write that same value
+    // instead of throwing.
+    db.exec("CREATE TABLE t (n INTEGER NOT NULL)");
+    const insert = db.prepare("INSERT INTO t (n) VALUES (?)");
+
+    // Both binds happen before either statement runs, so a shared mutable
+    // bind() has no chance to "settle" between bind and run.
+    const a = insert.bind(1);
+    const b = insert.bind(2);
+    await a.run();
+    await b.run();
+
+    const all = await db.prepare("SELECT n FROM t ORDER BY n").all<{ n: number }>();
+    expect(all.results.map((r) => r.n)).toEqual([1, 2]);
+  });
+
+  it("applies every statement in a batch", async () => {
+    const db = createTestD1();
+    db.exec("CREATE TABLE t (id TEXT PRIMARY KEY)");
+    const insert = db.prepare("INSERT INTO t (id) VALUES (?)");
+
+    await db.batch([insert.bind("a"), insert.bind("b"), insert.bind("c")]);
+
+    const all = await db.prepare("SELECT id FROM t ORDER BY id").all<{ id: string }>();
+    expect(all.results.map((r) => r.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("rolls back the whole batch when one statement fails", async () => {
+    const db = createTestD1();
+    db.exec("CREATE TABLE t (id TEXT PRIMARY KEY)");
+    const insert = db.prepare("INSERT INTO t (id) VALUES (?)");
+
+    // The second insert violates the primary key, failing the batch.
+    await expect(db.batch([insert.bind("a"), insert.bind("a")])).rejects.toThrow();
+
+    const all = await db.prepare("SELECT id FROM t").all<{ id: string }>();
+    expect(all.results).toEqual([]);
+  });
 });
