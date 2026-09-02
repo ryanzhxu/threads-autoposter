@@ -404,3 +404,44 @@ describe("the composer", () => {
     expect(html).not.toContain('href="javascript:');
   });
 });
+
+describe("the home worklist", () => {
+  it("lists an unapproved draft with an approve action", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "waiting for approval" });
+    const html = await (await w.get("/")).text();
+    expect(html).toMatch(/needs approval/i);
+    expect(html).toContain("/approve");
+  });
+
+  it("does not list an approved draft as needing approval", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "already approved text" });
+    const id = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'already approved text'").first<{ id: string }>())?.id as string;
+    await w.postForm(`/drafts/${id}/approve`, {});
+    const html = await (await w.get("/")).text();
+    expect(html).not.toContain("already approved text");
+  });
+
+  it("shows the eighteen campaign drafts as needing approval after migration", async () => {
+    const w = newWorker();
+    const html = await (await w.get("/")).text();
+    expect(html).toMatch(/needs approval/i);
+    const row = await w.db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE approved_at IS NULL").first<{ n: number }>();
+    expect(row?.n).toBeGreaterThanOrEqual(18);
+  });
+
+  it("still renders when nothing needs approval", async () => {
+    const w = newWorker();
+    w.db.exec("UPDATE drafts SET approved_at = '2026-09-02T00:00:00.000Z'");
+    const res = await w.get("/");
+    expect(res.status).toBe(200);
+    expect(await res.text()).toMatch(/nothing waiting|all clear|no drafts/i);
+  });
+
+  it("keeps the traffic tiles on the page", async () => {
+    const w = newWorker();
+    const html = await (await w.get("/")).text();
+    expect(html).toContain("Pageviews, 7 days");
+  });
+});

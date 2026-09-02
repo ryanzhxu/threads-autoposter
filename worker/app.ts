@@ -421,8 +421,23 @@ export class WorkerApp {
       const linkRepo = new LinkRepository(this.env.DB);
       const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
 
-      const products = await traffic.listProducts();
-      const sources = await traffic.listActiveSources();
+      // The worklist needs its own data (all drafts, all schedules, recent jobs,
+      // settings, the draft-to-link-code map) alongside the traffic summary's data.
+      // None of these round trips depend on each other, so fan them out with
+      // Promise.all rather than awaiting one at a time.
+      const [products, sources, clicks, allDrafts, allSchedules, recentJobs, currentSettings, threadsConnection, linkRows] = await Promise.all([
+        traffic.listProducts(),
+        traffic.listActiveSources(),
+        linkRepo.clicksByCode(since),
+        drafts.listDrafts(),
+        schedules.listSchedules(),
+        jobs.listRecentJobs(6),
+        settings.getSettings(),
+        settings.getThreadsConnection(),
+        this.env.DB.prepare(
+          "SELECT d.id AS draft_id, l.code AS code FROM drafts d JOIN links l ON l.id = d.link_id"
+        ).all<{ draft_id: string; code: string }>()
+      ]);
 
       let pageviews7d: number | null = null;
       for (const product of products) {
@@ -431,19 +446,32 @@ export class WorkerApp {
         }
       }
 
-      const clicks = await linkRepo.clicksByCode(since);
       const freshest = sources
         .map((source) => (source.lastPolledAt ? Date.now() - Date.parse(source.lastPolledAt) : null))
         .filter((ms): ms is number => ms !== null)
         .sort((a, b) => a - b)[0];
 
+      const needsApproval = allDrafts.filter((d) => !d.approvedAt && d.body.trim());
+      const codeByDraft = new Map(linkRows.results.map((r) => [String(r.draft_id), String(r.code)]));
+      const recent = recentJobs.map((job) => {
+        const code = codeByDraft.get(job.draftId);
+        return { job, clicks: code ? (clicks[code] ?? 0) : null };
+      });
+
       return html(renderDashboardPage({
         appName,
-        drafts: await drafts.listDrafts(),
-        schedules: await schedules.listSchedules(),
-        jobs: await jobs.listRecentJobs(6),
-        dryRunMode: (await settings.getSettings()).dryRunMode,
-        isConnected: Boolean((await settings.getThreadsConnection())?.accessToken),
+        drafts: allDrafts,
+        schedules: allSchedules,
+        jobs: recentJobs,
+        dryRunMode: currentSettings.dryRunMode,
+        isConnected: Boolean(threadsConnection?.accessToken),
+        needsApproval,
+        // The cron only logs a blocked schedule today; nothing in the database
+        // records it yet, so this stays empty until Task 7 adds the table that
+        // fills it in. The render path that highlights a blocked draft stays wired.
+        blockedDraftIds: [],
+        upcoming: allSchedules.filter((s) => s.isActive).slice(0, 5),
+        recent,
         traffic: {
           products: products.length,
           pageviews7d,

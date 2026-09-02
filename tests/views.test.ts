@@ -7,6 +7,10 @@ const emptyDashboard = {
   jobs: [],
   dryRunMode: true,
   isConnected: false,
+  needsApproval: [],
+  blockedDraftIds: [],
+  upcoming: [],
+  recent: [],
   traffic: { products: 1, pageviews7d: 3200, clicks7d: 48, stalestSourceHours: 1, failingSources: 0 }
 };
 
