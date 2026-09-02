@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { LinkRepository } from "../worker/links.js";
+import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, type TestWorker } from "./helpers/worker.js";
 
@@ -257,5 +258,254 @@ describe("publish queue call-site guard", () => {
         .map((s) => `  L${s.n}: ${s.line}`)
         .join("\n")}`
     ).toHaveLength(1);
+  });
+});
+
+describe("the approval gate", () => {
+  it("refuses publish-now for an unapproved draft and queues nothing", async () => {
+    const w = newWorker();
+    const save = await w.postForm("/drafts/save", { body: "a post that was never approved" });
+    expect(save.status).toBe(302);
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body LIKE 'a post that was never%'").first<{ id: string }>())?.id as string;
+
+    const res = await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(res.status).toBe(302);
+    // Assert the exact flash the app-level gate produces, not a loose /approv/i
+    // match — the DB trigger's own raw message ("publish blocked: draft has no
+    // approval") also matches that regex, so a loose match would not notice if
+    // the publish-now catch block were loosened to swallow any error and this
+    // application gate stopped actually running.
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toContain("Approval required before publishing.");
+    expect(w.queueSends).toEqual([]);
+  });
+
+  it("allows publish-now once approved, then consumes the approval", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "an approved post" });
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'an approved post'").first<{ id: string }>())?.id as string;
+
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+    const res = await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(res.status).toBe(302);
+    expect(w.queueSends).toHaveLength(1);
+
+    const after = await w.db.prepare("SELECT approved_at FROM drafts WHERE id = ?").bind(draftId).first<{ approved_at: string | null }>();
+    expect(after?.approved_at).toBeNull();
+  });
+
+  it("refuses a SECOND publish without fresh approval", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "publish me twice" });
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'publish me twice'").first<{ id: string }>())?.id as string;
+
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+    await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(w.queueSends).toHaveLength(1);
+
+    const second = await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(w.queueSends).toHaveLength(1);
+    // Same reasoning as the first negative test: the exact gate flash, not a
+    // regex the DB trigger's raw error message could also satisfy.
+    expect(decodeURIComponent(second.headers.get("location") ?? "")).toContain("Approval required before publishing.");
+  });
+
+  it("rolls back the job row if consumeApproval fails, and never reaches the queue", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "consume approval will fail" });
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'consume approval will fail'").first<{ id: string }>())?.id as string;
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+
+    // Force consumeApproval to fail, simulating a transient D1 write error
+    // after the job row has already been created. enqueueJob's compensating
+    // delete must remove that row rather than leave a permanently "queued"
+    // job nothing will ever process.
+    const original = D1DraftRepository.prototype.consumeApproval;
+    D1DraftRepository.prototype.consumeApproval = async () => {
+      throw new Error("simulated D1 write failure");
+    };
+    try {
+      await expect(w.postForm(`/drafts/${draftId}/publish-now`, {})).rejects.toThrow("simulated D1 write failure");
+    } finally {
+      D1DraftRepository.prototype.consumeApproval = original;
+    }
+
+    const jobRow = await w.db.prepare("SELECT COUNT(*) AS c FROM publish_jobs WHERE draft_id = ?").bind(draftId).first<{ c: number }>();
+    expect(jobRow?.c).toBe(0);
+    expect(w.queueSends).toEqual([]);
+  });
+});
+
+describe("the composer", () => {
+  it("renders with the product registry and a segment preview area", async () => {
+    const w = newWorker();
+    const res = await w.get("/compose");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("Quirky");
+    expect(html).toContain('name="productId"');
+    expect(html).toContain('name="body"');
+  });
+
+  it("creates a draft, a tracked link, and appends the short URL to the body", async () => {
+    const w = newWorker();
+    const res = await w.postForm("/compose", {
+      productId: "prod_quirky",
+      body: "Try the daily puzzle hub.",
+      locale: "en",
+      createLink: "on"
+    });
+    expect(res.status).toBe(302);
+
+    const draft = await w.db.prepare("SELECT * FROM drafts WHERE body LIKE 'Try the daily puzzle hub%'").first<Record<string, unknown>>();
+    expect(draft).not.toBeNull();
+    expect(draft?.product_id).toBe("prod_quirky");
+    expect(draft?.link_id).not.toBeNull();
+    expect(String(draft?.body)).toMatch(/\/r\/mkt_[a-z0-9]{6}/);
+  });
+
+  it("a composed draft starts unapproved", async () => {
+    const w = newWorker();
+    await w.postForm("/compose", { productId: "prod_quirky", body: "Another post.", locale: "en", createLink: "on" });
+    const draft = await w.db.prepare("SELECT approved_at FROM drafts WHERE body LIKE 'Another post%'").first<{ approved_at: string | null }>();
+    expect(draft?.approved_at).toBeNull();
+  });
+
+  it("skips link creation when the box is unticked", async () => {
+    const w = newWorker();
+    await w.postForm("/compose", { productId: "prod_quirky", body: "No link on this one.", locale: "en" });
+    const draft = await w.db.prepare("SELECT link_id, body FROM drafts WHERE body LIKE 'No link on this one%'").first<{ link_id: string | null; body: string }>();
+    expect(draft?.link_id).toBeNull();
+    expect(draft?.body).not.toMatch(/\/r\/mkt_/);
+  });
+
+  it("rejects an empty body without creating anything", async () => {
+    const w = newWorker();
+    const before = await w.db.prepare("SELECT COUNT(*) AS n FROM links").first<{ n: number }>();
+    const res = await w.postForm("/compose", { productId: "prod_quirky", body: "   ", createLink: "on" });
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toMatch(/body/i);
+    const after = await w.db.prepare("SELECT COUNT(*) AS n FROM links").first<{ n: number }>();
+    expect(after?.n).toBe(before?.n);
+  });
+
+  it("rejects an unknown product without creating a link", async () => {
+    const w = newWorker();
+    const res = await w.postForm("/compose", { productId: "nope", body: "Text.", createLink: "on" });
+    expect(res.status).toBe(302);
+    const links = await w.db.prepare("SELECT COUNT(*) AS n FROM links").first<{ n: number }>();
+    expect(links?.n).toBe(0);
+  });
+
+  it("escapes a hostile product name and never emits a live javascript href", async () => {
+    const w = newWorker();
+    w.db.exec(`UPDATE products SET name = '<img src=x onerror=alert(1)>', url = 'javascript:alert(1)' WHERE id = 'prod_quirky'`);
+    const html = await (await w.get("/compose")).text();
+    expect(html).not.toContain("<img src=x");
+    expect(html).not.toContain('href="javascript:');
+  });
+});
+
+// Composing a post sets productId, linkId, and locale on the draft. The
+// legacy /drafts editor (POST /drafts/save) only ever sends
+// title/prompt/body/hashtags/etc - never those three - so saveDraft must
+// leave them alone on an edit rather than wipe them, or editing a composed
+// draft there would silently sever the draft->link->clicks join the home
+// worklist depends on.
+describe("editing through the legacy draft editor preserves composer linkage", () => {
+  it("POST /drafts/save with only a changed body keeps productId, linkId, and locale, and still revokes approval", async () => {
+    const w = newWorker();
+    await w.postForm("/compose", { productId: "prod_quirky", body: "Original composed body.", locale: "yue", createLink: "on" });
+    const composed = await w.db.prepare("SELECT * FROM drafts WHERE body LIKE 'Original composed body%'").first<Record<string, unknown>>();
+    const draftId = String(composed?.id);
+    expect(composed?.product_id).toBe("prod_quirky");
+    expect(composed?.link_id).not.toBeNull();
+    expect(composed?.locale).toBe("yue");
+
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+    const approved = await w.db.prepare("SELECT approved_at FROM drafts WHERE id = ?").bind(draftId).first<{ approved_at: string | null }>();
+    expect(approved?.approved_at).not.toBeNull();
+
+    // The legacy editor form: only id and body change hands, exactly like the
+    // real /drafts page form.
+    await w.postForm("/drafts/save", { id: draftId, body: "Only the body changed now." });
+
+    const after = await w.db.prepare("SELECT * FROM drafts WHERE id = ?").bind(draftId).first<Record<string, unknown>>();
+    expect(after?.body).toBe("Only the body changed now.");
+    expect(after?.product_id).toBe(composed?.product_id);
+    expect(after?.link_id).toBe(composed?.link_id);
+    expect(after?.locale).toBe("yue");
+    // Editing a draft still revokes its approval - that rule must not weaken.
+    expect(after?.approved_at).toBeNull();
+  });
+});
+
+describe("the home worklist", () => {
+  it("lists an unapproved draft with an approve action", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "waiting for approval" });
+    const html = await (await w.get("/")).text();
+    expect(html).toMatch(/needs approval/i);
+    expect(html).toContain("/approve");
+  });
+
+  it("does not list an approved draft as needing approval", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "already approved text" });
+    const id = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'already approved text'").first<{ id: string }>())?.id as string;
+    await w.postForm(`/drafts/${id}/approve`, {});
+    const html = await (await w.get("/")).text();
+    expect(html).not.toContain("already approved text");
+  });
+
+  it("shows the eighteen campaign drafts as needing approval after migration", async () => {
+    const w = newWorker();
+    const html = await (await w.get("/")).text();
+    expect(html).toMatch(/needs approval/i);
+    const row = await w.db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE approved_at IS NULL").first<{ n: number }>();
+    expect(row?.n).toBeGreaterThanOrEqual(18);
+
+    // The count query above never touches the HTML, so on its own it cannot
+    // catch a needsApproval filter that silently returns []. Assert the
+    // campaign drafts' titles are actually rendered, and that the number of
+    // approve forms on the page matches the number of unapproved drafts.
+    const campaignDrafts = (
+      await w.db
+        .prepare("SELECT title FROM drafts WHERE approved_at IS NULL AND generation_detail LIKE 'orbit-handoff%' LIMIT 3")
+        .all<{ title: string }>()
+    ).results;
+    expect(campaignDrafts.length).toBeGreaterThan(0);
+    for (const draft of campaignDrafts) {
+      expect(html).toContain(draft.title);
+    }
+
+    const approveFormCount = html.split('/approve"').length - 1;
+    expect(approveFormCount).toBe(row?.n);
+  });
+
+  it("still renders when nothing needs approval", async () => {
+    const w = newWorker();
+    w.db.exec("UPDATE drafts SET approved_at = '2026-09-02T00:00:00.000Z'");
+    const res = await w.get("/");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toMatch(/nothing waiting|all clear|no drafts/i);
+    // The empty-state copy alone does not prove the list is actually empty -
+    // assert no approve form survives either.
+    expect(html).not.toContain('/approve"');
+  });
+
+  it("keeps the traffic tiles on the page", async () => {
+    const w = newWorker();
+    const html = await (await w.get("/")).text();
+    expect(html).toContain("Pageviews, 7 days");
+  });
+
+  it("leads with what needs action, not with statistics", async () => {
+    const w = newWorker();
+    const html = await (await w.get("/")).text();
+    const order = ["Needs approval", "Scheduled next", "Recently published", "Pageviews, 7 days"]
+      .map((heading) => html.indexOf(heading));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });

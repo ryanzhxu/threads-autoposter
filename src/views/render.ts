@@ -51,6 +51,7 @@ function generationPill(mode: Draft["generationMode"]): string {
 function nav(active: string): string {
   const items = [
     ["/", "Overview"],
+    ["/compose", "Compose"],
     ["/traffic", "Traffic"],
     ["/products", "Products"],
     ["/links", "Links"],
@@ -115,17 +116,58 @@ export function renderDashboardPage(input: {
   dryRunMode: boolean;
   isConnected: boolean;
   traffic: TrafficSummary;
+  needsApproval: Draft[];
+  blockedDraftIds: string[];
+  upcoming: ScheduleWithDraft[];
+  recent: Array<{ job: PublishJob; clicks: number | null }>;
   appName?: string;
 }): string {
-  const latestDrafts = input.drafts.slice(0, 5);
-  const latestJobs = input.jobs.slice(0, 5);
-
   return renderPage({
     title: "Overview",
     active: "/",
     appName: input.appName,
     body: `
-      <section class="grid three">
+      <article class="card">
+        <h2>Needs approval</h2>
+        <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>
+        ${input.needsApproval.length === 0 ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
+        ${input.needsApproval
+          .map((draft) => `
+            <div style="padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">
+              <div>
+                <strong>${escapeHtml(draft.title)}</strong>
+                ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
+                <p class="muted">${escapeHtml(draft.body.slice(0, 180))}${draft.body.length > 180 ? "…" : ""}</p>
+              </div>
+              <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve">
+                <button class="button" type="submit">Approve</button>
+              </form>
+            </div>`)
+          .join("")}
+      </article>
+
+      <section class="grid two" style="margin-top:18px;">
+        <article class="card">
+          <h2>Scheduled next</h2>
+          ${input.upcoming.length === 0 ? `<p class="muted">Nothing scheduled.</p>` : ""}
+          ${input.upcoming.map((s) => `
+            <div style="padding:10px 0; border-bottom:1px solid var(--line);">
+              <strong>${escapeHtml(s.draftTitle)}</strong>
+              <p class="muted mono">${escapeHtml(s.nextRunAt)}</p>
+            </div>`).join("")}
+        </article>
+        <article class="card">
+          <h2>Recently published</h2>
+          ${input.recent.length === 0 ? `<p class="muted">Nothing published yet.</p>` : ""}
+          ${input.recent.map((r) => `
+            <div style="padding:10px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px;">
+              <span>${statusPill(r.job.status)} <span class="mono">${escapeHtml(r.job.createdAt)}</span></span>
+              <span>${r.clicks === null ? `<span class="muted">no link</span>` : `${r.clicks.toLocaleString("en-US")} clicks`}</span>
+            </div>`).join("")}
+        </article>
+      </section>
+
+      <section class="grid three" style="margin-top: 18px;">
         <article class="card">
           <h2>Pageviews, 7 days</h2>
           <p class="stat">${statValue(input.traffic.pageviews7d)}</p>
@@ -143,51 +185,6 @@ export function renderDashboardPage(input: {
           ${input.traffic.failingSources > 0
             ? `<p class="pill error">${input.traffic.failingSources} source${input.traffic.failingSources === 1 ? "" : "s"} failing</p>`
             : ""}
-        </article>
-      </section>
-      <section class="grid three" style="margin-top: 18px;">
-        <article class="card"><h2>Drafts</h2><p class="stat">${input.drafts.length}</p><p class="muted">Saved ideas and ready-to-post copy.</p></article>
-        <article class="card"><h2>Active schedules</h2><p class="stat">${input.schedules.filter((schedule) => schedule.isActive).length}</p><p class="muted">Recurring jobs waiting for the worker.</p></article>
-        <article class="card"><h2>Recent jobs</h2><p class="stat">${input.jobs.length}</p><p class="muted"><a href="/history">Open the history</a>.</p></article>
-      </section>
-      <section class="grid two" style="margin-top: 18px;">
-        <article class="card">
-          <h2>Recent drafts</h2>
-          ${latestDrafts.length === 0 ? "<p class='muted'>No drafts yet.</p>" : ""}
-          ${latestDrafts
-            .map(
-              (draft) => `
-                <div style="padding: 12px 0; border-bottom: 1px solid rgba(57,45,31,0.12);">
-                  <div style="display:flex; justify-content:space-between; gap:12px; align-items:center;">
-                    <strong>${escapeHtml(draft.title)}</strong>
-                    <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end;">
-                      ${statusPill(draft.status)}
-                      ${generationPill(draft.generationMode)}
-                    </div>
-                  </div>
-                  <p class="muted">${escapeHtml(draft.body.slice(0, 160))}${draft.body.length > 160 ? "…" : ""}</p>
-                </div>
-              `
-            )
-            .join("")}
-        </article>
-        <article class="card">
-          <h2>Recent jobs</h2>
-          ${latestJobs.length === 0 ? "<p class='muted'>No jobs have been enqueued yet.</p>" : ""}
-          ${latestJobs
-            .map(
-              (job) => `
-                <div style="padding: 12px 0; border-bottom: 1px solid rgba(57,45,31,0.12);">
-                  <div style="display:flex; justify-content:space-between; gap:12px; align-items:center;">
-                    <strong>${escapeHtml(job.mode)}</strong>
-                    ${statusPill(job.status)}
-                  </div>
-                  <p class="muted mono">${escapeHtml(job.createdAt)}</p>
-                  ${job.errorMessage ? `<p class="muted">${escapeHtml(job.errorMessage)}</p>` : ""}
-                </div>
-              `
-            )
-            .join("")}
         </article>
       </section>
     `

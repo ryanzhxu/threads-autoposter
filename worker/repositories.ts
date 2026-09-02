@@ -22,6 +22,11 @@ function mapDraft(row: Record<string, unknown>): Draft {
     sourceUrl: String(row.source_url), audience: String(row.audience), tone: String(row.tone), notes: String(row.notes),
     generationMode: String(row.generation_mode || "manual") as Draft["generationMode"],
     generationDetail: String(row.generation_detail || ""), lastGeneratedAt: row.last_generated_at ? String(row.last_generated_at) : null,
+    productId: row.product_id ? String(row.product_id) : null,
+    linkId: row.link_id ? String(row.link_id) : null,
+    locale: String(row.locale ?? ""),
+    approvedAt: row.approved_at ? String(row.approved_at) : null,
+    approvedBy: String(row.approved_by ?? ""),
     createdAt: String(row.created_at), updatedAt: String(row.updated_at)
   };
 }
@@ -48,7 +53,10 @@ function mapConnection(row: Record<string, unknown> | null): Connection | null {
 function mapJob(row: Record<string, unknown>): PublishJob {
   return {
     id: String(row.id), draftId: String(row.draft_id), scheduleId: row.schedule_id ? String(row.schedule_id) : null,
-    contentSnapshot: String(row.content_snapshot), segmentsJson: String(row.segments_json), status: String(row.status) as PublishJob["status"],
+    contentSnapshot: String(row.content_snapshot), segmentsJson: String(row.segments_json),
+    hashtagsSnapshot: row.hashtags_snapshot != null ? String(row.hashtags_snapshot) : null,
+    mediaUrlSnapshot: row.media_url_snapshot != null ? String(row.media_url_snapshot) : null,
+    status: String(row.status) as PublishJob["status"],
     mode: String(row.mode) as PublishJob["mode"], errorMessage: String(row.error_message), providerPostId: String(row.provider_post_id), publishedUrl: String(row.published_url),
     scheduledFor: row.scheduled_for ? String(row.scheduled_for) : null, startedAt: row.started_at ? String(row.started_at) : null,
     finishedAt: row.finished_at ? String(row.finished_at) : null, createdAt: String(row.created_at), updatedAt: String(row.updated_at)
@@ -68,20 +76,49 @@ export class D1DraftRepository implements AsyncDraftRepository {
     return row ? mapDraft(row) : null;
   }
 
-  async saveDraft(input: { id?: string; title?: string; prompt?: string; body: string; hashtags?: string; sourceUrl?: string; audience?: string; tone?: string; notes?: string; status?: "draft" | "ready"; generationMode?: Draft["generationMode"]; generationDetail?: string }): Promise<Draft> {
+  // product_id, link_id, and locale are the draft->link->clicks join the
+  // worklist depends on. A caller that omits them (the legacy /drafts/save
+  // editor, which only ever sends title/body/etc.) must not wipe them out on
+  // an edit, so an UPDATE only overwrites them when the caller actually
+  // supplies a value. This means an existing value can no longer be CLEARED
+  // by passing null through this method - no caller needs that today, so
+  // that tradeoff is accepted rather than worked around.
+  async saveDraft(input: { id?: string; title?: string; prompt?: string; body: string; hashtags?: string; sourceUrl?: string; audience?: string; tone?: string; notes?: string; status?: "draft" | "ready"; generationMode?: Draft["generationMode"]; generationDetail?: string; productId?: string | null; linkId?: string | null; locale?: string }): Promise<Draft> {
     const id = input.id ?? crypto.randomUUID();
     const title = input.title?.trim() || input.body.trim().split(/[.!?\n]/)[0]?.slice(0, 72) || "Untitled draft";
     await this.db.prepare(`
-      INSERT INTO drafts (id, title, prompt, status, body, hashtags, source_url, audience, tone, notes, generation_mode, generation_detail, last_generated_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      INSERT INTO drafts (id, title, prompt, status, body, hashtags, source_url, audience, tone, notes, generation_mode, generation_detail, last_generated_at, product_id, link_id, locale, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
       ON CONFLICT(id) DO UPDATE SET title=excluded.title, prompt=excluded.prompt, status=excluded.status, body=excluded.body,
-        hashtags=excluded.hashtags, source_url=excluded.source_url, audience=excluded.audience, tone=excluded.tone, notes=excluded.notes, generation_mode=excluded.generation_mode, generation_detail=excluded.generation_detail, updated_at=CURRENT_TIMESTAMP
-    `).bind(id, title, input.prompt?.trim() ?? "", input.status ?? (input.body.trim() ? "ready" : "draft"), input.body.trim(), input.hashtags?.trim() ?? "", input.sourceUrl?.trim() ?? "", input.audience?.trim() ?? "", input.tone?.trim() ?? "", input.notes?.trim() ?? "", input.generationMode ?? "manual", input.generationDetail ?? "").run();
+        hashtags=excluded.hashtags, source_url=excluded.source_url, audience=excluded.audience, tone=excluded.tone, notes=excluded.notes, generation_mode=excluded.generation_mode, generation_detail=excluded.generation_detail,
+        product_id=COALESCE(excluded.product_id, drafts.product_id), link_id=COALESCE(excluded.link_id, drafts.link_id),
+        locale=CASE WHEN excluded.locale = '' THEN drafts.locale ELSE excluded.locale END, approved_at=NULL, approved_by='', updated_at=CURRENT_TIMESTAMP
+    `).bind(id, title, input.prompt?.trim() ?? "", input.status ?? (input.body.trim() ? "ready" : "draft"), input.body.trim(), input.hashtags?.trim() ?? "", input.sourceUrl?.trim() ?? "", input.audience?.trim() ?? "", input.tone?.trim() ?? "", input.notes?.trim() ?? "", input.generationMode ?? "manual", input.generationDetail ?? "", input.productId ?? null, input.linkId ?? null, input.locale ?? "").run();
     return (await this.getDraft(id)) as Draft;
   }
 
   async deleteDraft(id: string): Promise<void> {
     await this.db.prepare("DELETE FROM drafts WHERE id = ?").bind(id).run();
+  }
+
+  async approveDraft(id: string, approvedBy: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE drafts SET approved_at = ?, approved_by = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+      .bind(new Date().toISOString(), approvedBy, id)
+      .run();
+  }
+
+  async revokeApproval(id: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE drafts SET approved_at = NULL, approved_by = '', updated_at = CURRENT_TIMESTAMP WHERE id = ?")
+      .bind(id)
+      .run();
+  }
+
+  // Called immediately after a publish job is created. Approval authorizes ONE
+  // publish; the operator's standing rule is that it never carries to the next.
+  async consumeApproval(id: string): Promise<void> {
+    await this.revokeApproval(id);
   }
 }
 
@@ -170,11 +207,11 @@ export class D1SettingsRepository implements AsyncSettingsRepository {
 export class D1PublishJobRepository implements PublishJobRepository {
   constructor(private readonly db: D1Database) {}
 
-  async createJob(input: { id: string; draftId: string; scheduleId?: string | null; contentSnapshot: string; segmentsJson: string; mode: "manual" | "scheduled"; scheduledFor?: string | null }): Promise<PublishJob> {
+  async createJob(input: { id: string; draftId: string; scheduleId?: string | null; contentSnapshot: string; segmentsJson: string; hashtagsSnapshot?: string | null; mediaUrlSnapshot?: string | null; mode: "manual" | "scheduled"; scheduledFor?: string | null }): Promise<PublishJob> {
     await this.db.prepare(`
-      INSERT INTO publish_jobs (id, draft_id, schedule_id, content_snapshot, segments_json, status, mode, error_message, provider_post_id, published_url, scheduled_for, started_at, finished_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, 'queued', ?, '', '', '', ?, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-    `).bind(input.id, input.draftId, input.scheduleId ?? null, input.contentSnapshot, input.segmentsJson, input.mode, input.scheduledFor ?? null).run();
+      INSERT INTO publish_jobs (id, draft_id, schedule_id, content_snapshot, segments_json, hashtags_snapshot, media_url_snapshot, status, mode, error_message, provider_post_id, published_url, scheduled_for, started_at, finished_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, '', '', '', ?, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+    `).bind(input.id, input.draftId, input.scheduleId ?? null, input.contentSnapshot, input.segmentsJson, input.hashtagsSnapshot ?? null, input.mediaUrlSnapshot ?? null, input.mode, input.scheduledFor ?? null).run();
     return (await this.getJob(input.id)) as PublishJob;
   }
 
@@ -199,5 +236,12 @@ export class D1PublishJobRepository implements PublishJobRepository {
 
   async markFailed(id: string, message: string, finishedAt: string): Promise<void> {
     await this.db.prepare("UPDATE publish_jobs SET status='failed', error_message=?, finished_at=?, updated_at=CURRENT_TIMESTAMP WHERE id=?").bind(message, finishedAt, id).run();
+  }
+
+  // Compensating delete for enqueueJob: if consumeApproval fails after the job
+  // row is created, the row must not outlive the approval it was created
+  // against, or it becomes a "queued" job nothing will ever pick up.
+  async deleteJob(id: string): Promise<void> {
+    await this.db.prepare("DELETE FROM publish_jobs WHERE id = ?").bind(id).run();
   }
 }

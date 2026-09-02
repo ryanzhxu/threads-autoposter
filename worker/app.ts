@@ -1,4 +1,5 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
+import { renderComposePage } from "../src/views/compose.js";
 import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
@@ -70,6 +71,13 @@ function renderFlash(path: string, message: string): string {
   return `${url.pathname}${url.search}`;
 }
 
+export class ApprovalRequiredError extends Error {
+  constructor(readonly draftId: string) {
+    super("This draft has no approval. Approve it before publishing.");
+    this.name = "ApprovalRequiredError";
+  }
+}
+
 export class WorkerApp {
   private readonly drafts;
   private readonly schedules;
@@ -86,25 +94,79 @@ export class WorkerApp {
   }
 
   private async enqueueJob(draft: Draft, mode: "manual" | "scheduled", scheduleId?: string | null, scheduledFor?: string | null): Promise<string> {
+    // The single choke point every publish passes through. The DB trigger is
+    // the backstop; this is the check that produces a usable message.
+    const current = await this.drafts.getDraft(draft.id);
+    if (!current?.approvedAt) throw new ApprovalRequiredError(draft.id);
+
     const segments = splitThreadSegments(draft.body, ""); // tag now rides on topic_tag, not the text
     const id = crypto.randomUUID();
-    await this.jobs.createJob({ id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments), mode, scheduledFor });
+    // Freeze hashtags and the promo clip at enqueue time, same as segments
+    // above. Without this, editing the draft after it is queued (which
+    // revokes approval, but the already-queued job keeps running) would
+    // publish the approved body with different hashtags or a different clip
+    // than what was actually approved.
+    await this.jobs.createJob({
+      id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments),
+      hashtagsSnapshot: draft.hashtags, mediaUrlSnapshot: this.mediaUrlForDraft(draft) ?? null,
+      mode, scheduledFor
+    });
+    try {
+      await this.drafts.consumeApproval(draft.id);
+    } catch (error) {
+      // The job row must not outlive the approval it was created against.
+      // Ordering is forced: the DB trigger requires approval to still be set
+      // when the row is inserted, so consumption can only happen after.
+      // If it fails, undo the row rather than leave a job nothing will run.
+      await this.jobs.deleteJob(id).catch((cleanupError) => {
+        console.error("failed to remove orphaned publish job", id, cleanupError);
+      });
+      throw error;
+    }
     await this.env.PUBLISH_QUEUE.send({ jobId: id });
     return id;
   }
 
-  async enqueueDueSchedules(nowIso: string): Promise<number> {
+  async enqueueDueSchedules(nowIso: string): Promise<{ enqueued: number; blocked: string[] }> {
     const due = await this.schedules.getDueSchedules(nowIso);
-    let count = 0;
+    let enqueued = 0;
+    const blocked: string[] = [];
+
     for (const schedule of due) {
       const draft = await this.drafts.getDraft(schedule.draftId);
       if (draft?.body.trim()) {
-        await this.enqueueJob(draft, "scheduled", schedule.id, schedule.nextRunAt);
-        count += 1;
+        try {
+          await this.enqueueJob(draft, "scheduled", schedule.id, schedule.nextRunAt);
+          enqueued += 1;
+        } catch (error) {
+          if (!(error instanceof ApprovalRequiredError)) throw error;
+          // Leave the schedule untouched. markEnqueued would deactivate a
+          // 'once' schedule or advance a recurring one, so marking a blocked
+          // schedule would silently cancel a post the operator meant to send.
+          // It stays due and publishes on the next tick after approval.
+          blocked.push(draft.id);
+          // The cron runs every minute, so a draft left unapproved would
+          // otherwise get a fresh row every tick forever. Approving the
+          // draft deletes every row for it (see the approve route below),
+          // so "a row already exists" means "still unresolved" - skip the
+          // insert rather than pile up duplicates for the same block.
+          const existing = await this.env.DB
+            .prepare("SELECT 1 FROM blocked_publishes WHERE draft_id = ? LIMIT 1")
+            .bind(draft.id)
+            .first();
+          if (!existing) {
+            await this.env.DB
+              .prepare("INSERT INTO blocked_publishes (draft_id, schedule_id, blocked_at) VALUES (?, ?, ?)")
+              .bind(draft.id, schedule.id, nowIso)
+              .run();
+          }
+          continue;
+        }
       }
       await this.schedules.markEnqueued(schedule, nowIso);
     }
-    return count;
+
+    return { enqueued, blocked };
   }
 
   async processJob(jobId: string): Promise<void> {
@@ -128,8 +190,13 @@ export class WorkerApp {
       } else if (schedule && !schedule.autoPublish) {
         await this.jobs.markCompleted(job.id, "simulated", { providerPostId: `hold-${job.id.slice(0, 8)}`, publishedUrl: "", errorMessage: "Schedule fired, but auto-publish is disabled for this schedule.", finishedAt: new Date().toISOString() });
       } else {
-        const mediaUrl = this.mediaUrlForDraft(draft);
-        const result = await this.threads.publishThread(connection.accessToken, segments, mediaUrl, draft.hashtags);
+        // Prefer what was frozen at enqueue time. A NULL snapshot means this
+        // job predates migration 0010 (or the migration has not been applied
+        // yet) - fall back to the live draft so old and in-flight rows keep
+        // publishing exactly as they did before this snapshot existed.
+        const mediaUrl = job.mediaUrlSnapshot ?? this.mediaUrlForDraft(draft);
+        const hashtags = job.hashtagsSnapshot ?? draft.hashtags;
+        const result = await this.threads.publishThread(connection.accessToken, segments, mediaUrl, hashtags);
         await this.jobs.markCompleted(job.id, "published", { providerPostId: result.postId, publishedUrl: result.permalink, errorMessage: "", finishedAt: new Date().toISOString() });
       }
     } catch (error) {
@@ -235,7 +302,10 @@ export class WorkerApp {
 
   async scheduled(nowIso: string): Promise<void> {
     await this.maintainThreadsToken();
-    await this.enqueueDueSchedules(nowIso);
+    const scheduleResult = await this.enqueueDueSchedules(nowIso);
+    if (scheduleResult.blocked.length > 0) {
+      console.warn("scheduled publish blocked, needs approval", scheduleResult.blocked);
+    }
     await this.checkGeoSignals();
     // Traffic polling is last and self-isolating. A poller fault must never
     // delay or skip the publish path above it.
@@ -380,8 +450,23 @@ export class WorkerApp {
       const linkRepo = new LinkRepository(this.env.DB);
       const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
 
-      const products = await traffic.listProducts();
-      const sources = await traffic.listActiveSources();
+      // The worklist needs its own data (all drafts, all schedules, recent jobs,
+      // settings, the draft-to-link-code map) alongside the traffic summary's data.
+      // None of these round trips depend on each other, so fan them out with
+      // Promise.all rather than awaiting one at a time.
+      const [products, sources, clicks, allDrafts, allSchedules, recentJobs, currentSettings, threadsConnection, linkRows] = await Promise.all([
+        traffic.listProducts(),
+        traffic.listActiveSources(),
+        linkRepo.clicksByCode(since),
+        drafts.listDrafts(),
+        schedules.listSchedules(),
+        jobs.listRecentJobs(6),
+        settings.getSettings(),
+        settings.getThreadsConnection(),
+        this.env.DB.prepare(
+          "SELECT d.id AS draft_id, l.code AS code FROM drafts d JOIN links l ON l.id = d.link_id"
+        ).all<{ draft_id: string; code: string }>()
+      ]);
 
       let pageviews7d: number | null = null;
       for (const product of products) {
@@ -390,19 +475,33 @@ export class WorkerApp {
         }
       }
 
-      const clicks = await linkRepo.clicksByCode(since);
       const freshest = sources
         .map((source) => (source.lastPolledAt ? Date.now() - Date.parse(source.lastPolledAt) : null))
         .filter((ms): ms is number => ms !== null)
         .sort((a, b) => a - b)[0];
 
+      const needsApproval = allDrafts.filter((d) => !d.approvedAt && d.body.trim());
+      const blockedRows = await this.env.DB
+        .prepare("SELECT DISTINCT draft_id FROM blocked_publishes ORDER BY blocked_at DESC LIMIT 50")
+        .all<{ draft_id: string }>();
+      const blockedDraftIds = blockedRows.results.map((r) => String(r.draft_id));
+      const codeByDraft = new Map(linkRows.results.map((r) => [String(r.draft_id), String(r.code)]));
+      const recent = recentJobs.map((job) => {
+        const code = codeByDraft.get(job.draftId);
+        return { job, clicks: code ? (clicks[code] ?? 0) : null };
+      });
+
       return html(renderDashboardPage({
         appName,
-        drafts: await drafts.listDrafts(),
-        schedules: await schedules.listSchedules(),
-        jobs: await jobs.listRecentJobs(6),
-        dryRunMode: (await settings.getSettings()).dryRunMode,
-        isConnected: Boolean((await settings.getThreadsConnection())?.accessToken),
+        drafts: allDrafts,
+        schedules: allSchedules,
+        jobs: recentJobs,
+        dryRunMode: currentSettings.dryRunMode,
+        isConnected: Boolean(threadsConnection?.accessToken),
+        needsApproval,
+        blockedDraftIds,
+        upcoming: allSchedules.filter((s) => s.isActive).slice(0, 5),
+        recent,
         traffic: {
           products: products.length,
           pageviews7d,
@@ -412,6 +511,53 @@ export class WorkerApp {
         }
       }));
     }
+    if (request.method === "GET" && path === "/compose") {
+      return html(renderComposePage({
+        appName,
+        products: await new TrafficRepository(this.env.DB).listProducts(),
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
+    }
+
+    if (request.method === "POST" && path === "/compose") {
+      const input = await form(request);
+      const body = String(input.get("body") ?? "").trim();
+      if (!body) return redirect("/compose?flash=Body%20cannot%20be%20empty.");
+
+      const traffic = new TrafficRepository(this.env.DB);
+      const product = (await traffic.listProducts()).find((p) => p.id === String(input.get("productId") ?? ""));
+      if (!product) return redirect("/compose?flash=Pick%20a%20product%20from%20the%20list.");
+
+      let linkId: string | null = null;
+      let finalBody = body;
+
+      if (input.get("createLink")) {
+        try {
+          const link = await new LinkRepository(this.env.DB).createLink({
+            productId: product.id,
+            destinationUrl: product.url,
+            utmSource: "threads",
+            utmMedium: "social",
+            utmCampaign: product.slug
+          });
+          linkId = link.id;
+          finalBody = `${body}\n\n${this.env.APP_URL.replace(/\/$/, "")}/r/${link.code}`;
+        } catch (error) {
+          return redirect(`/compose?flash=${encodeURIComponent(`Could not create the link: ${String((error as Error)?.message ?? error)}`)}`);
+        }
+      }
+
+      const draft = await drafts.saveDraft({
+        body: finalBody,
+        sourceUrl: product.url,
+        productId: product.id,
+        linkId,
+        locale: String(input.get("locale") ?? "en")
+      });
+
+      return redirect(`/drafts?draftId=${draft.id}&flash=${encodeURIComponent("Draft saved. Approve it on the home page before it can publish.")}`);
+    }
+
     if (request.method === "GET" && path === "/traffic") {
       const traffic = new TrafficRepository(this.env.DB);
       const days = 30;
@@ -546,11 +692,26 @@ export class WorkerApp {
     }
     const draftDelete = path.match(/^\/drafts\/([^/]+)\/delete$/);
     if (request.method === "POST" && draftDelete) { await drafts.deleteDraft(draftDelete[1]); return redirect("/drafts?flash=Draft%20deleted."); }
+    const approveDraft = path.match(/^\/drafts\/([^/]+)\/approve$/);
+    if (request.method === "POST" && approveDraft) {
+      const draft = await drafts.getDraft(approveDraft[1]);
+      if (!draft || !draft.body.trim()) return redirect("/?flash=Cannot%20approve%20an%20empty%20draft.");
+      await drafts.approveDraft(draft.id, "operator");
+      await this.env.DB.prepare("DELETE FROM blocked_publishes WHERE draft_id = ?").bind(draft.id).run();
+      return redirect("/?flash=Approved.%20It%20can%20publish%20once.");
+    }
     const publishNow = path.match(/^\/drafts\/([^/]+)\/publish-now$/);
     if (request.method === "POST" && publishNow) {
       const draft = await drafts.getDraft(publishNow[1]);
       if (!draft || !draft.body.trim()) return redirect(renderFlash(`/drafts?draftId=${publishNow[1]}`, "Draft body is empty."));
-      await this.enqueueJob(draft, "manual");
+      try {
+        await this.enqueueJob(draft, "manual");
+      } catch (error) {
+        if (error instanceof ApprovalRequiredError) {
+          return redirect(`/drafts?draftId=${draft.id}&flash=${encodeURIComponent("Approval required before publishing.")}`);
+        }
+        throw error;
+      }
       return redirect("/history?flash=Publish%20job%20queued.");
     }
     if (request.method === "POST" && path === "/schedules") {

@@ -25,7 +25,7 @@ export interface AsyncSettingsRepository {
 }
 
 export interface PublishJobRepository {
-  createJob(input: { id: string; draftId: string; scheduleId?: string | null; contentSnapshot: string; segmentsJson: string; mode: "manual" | "scheduled"; scheduledFor?: string | null }): Promise<PublishJob>;
+  createJob(input: { id: string; draftId: string; scheduleId?: string | null; contentSnapshot: string; segmentsJson: string; hashtagsSnapshot?: string | null; mediaUrlSnapshot?: string | null; mode: "manual" | "scheduled"; scheduledFor?: string | null }): Promise<PublishJob>;
   getJob(id: string): Promise<PublishJob | null>;
   listRecentJobs(limit: number): Promise<PublishJob[]>;
   claimJob(id: string, startedAt: string, staleBefore: string): Promise<boolean>;
