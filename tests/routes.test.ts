@@ -1,14 +1,31 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { LinkRepository } from "../worker/links.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
-import { createTestWorker } from "./helpers/worker.js";
+import { createTestWorker, type TestWorker } from "./helpers/worker.js";
 
 const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/healthz"];
+
+// Every test builds its worker through this wrapper instead of calling
+// createTestWorker() directly, so its D1 handle (node:sqlite, in-memory) gets
+// closed in afterEach. Harmless today, but this harness will be reused
+// heavily across future phases, and "close what you open" is the default
+// worth setting now rather than after a handle leak actually matters.
+const openWorkers: TestWorker[] = [];
+function newWorker(): TestWorker {
+  const worker = createTestWorker();
+  openWorkers.push(worker);
+  return worker;
+}
+afterEach(() => {
+  while (openWorkers.length > 0) openWorkers.pop()?.db.close();
+});
 
 describe("GET page routes", () => {
   for (const path of GET_PAGE_ROUTES) {
     it(`returns 200 for ${path}`, async () => {
-      const worker = createTestWorker();
+      const worker = newWorker();
       const response = await worker.get(path);
       expect(response.status).toBe(200);
     });
@@ -22,7 +39,7 @@ describe("GET page routes", () => {
 // a real zero" looks like.
 describe("GET / — null is not zero", () => {
   it("shows a real zero when a pageviews row exists with value 0", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const traffic = new TrafficRepository(worker.db);
     const today = new Date().toISOString().slice(0, 10);
     await traffic.upsertDaily("prod_quirky", [{ date: today, metric: "pageviews", value: 0, source: "cloudflare_zone" }]);
@@ -35,7 +52,7 @@ describe("GET / — null is not zero", () => {
   });
 
   it('shows "No data" when there are no pageviews rows at all', async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     // No traffic_daily rows written at all — the seeded product has none.
 
     const html = await (await worker.get("/")).text();
@@ -47,7 +64,7 @@ describe("GET / — null is not zero", () => {
 
 describe("POST /products", () => {
   it("returns 302 (not 500) on a duplicate slug, with a flash naming the slug, and keeps exactly one row", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const response = await worker.postForm("/products", { slug: "quirky", name: "Duplicate Quirky", url: "https://quirky.gg" });
 
     expect(response.status).toBe(302);
@@ -60,7 +77,7 @@ describe("POST /products", () => {
   });
 
   it("rejects an unparseable url with a flash and inserts no row", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const response = await worker.postForm("/products", { slug: "newproduct1", name: "New Product", url: "not a url" });
 
     expect(response.status).toBe(302);
@@ -69,7 +86,7 @@ describe("POST /products", () => {
   });
 
   it("rejects a javascript: url with a flash and inserts no row", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const response = await worker.postForm("/products", { slug: "newproduct2", name: "New Product", url: "javascript:alert(1)" });
 
     expect(response.status).toBe(302);
@@ -78,7 +95,7 @@ describe("POST /products", () => {
   });
 
   it("inserts the row for a valid product", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const response = await worker.postForm("/products", { slug: "newproduct3", name: "New Product", url: "https://example.com" });
 
     expect(response.status).toBe(302);
@@ -88,7 +105,7 @@ describe("POST /products", () => {
 
 describe("POST /links", () => {
   it("inserts a row for a valid link", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const response = await worker.postForm("/links", {
       productId: "prod_quirky",
       destinationUrl: "https://quirky.gg/apps/cosmic",
@@ -103,7 +120,7 @@ describe("POST /links", () => {
   });
 
   it("rejects a javascript: destination with a flash and inserts no row", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const response = await worker.postForm("/links", {
       productId: "prod_quirky",
       destinationUrl: "javascript:alert(1)",
@@ -120,7 +137,7 @@ describe("POST /links", () => {
 
 describe("GET /r/:code — short-link redirect through app.fetch", () => {
   it("redirects a seeded code with utm_content in the Location", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const link = await new LinkRepository(worker.db).createLink({
       productId: "prod_quirky",
       destinationUrl: "https://quirky.gg/apps/cosmic",
@@ -136,7 +153,7 @@ describe("GET /r/:code — short-link redirect through app.fetch", () => {
   });
 
   it("returns 404 for an unknown code", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const response = await worker.get("/r/mkt_nope99");
     expect(response.status).toBe(404);
   });
@@ -145,9 +162,18 @@ describe("GET /r/:code — short-link redirect through app.fetch", () => {
 // The load-bearing guarantee of this whole phase: nothing reachable through
 // the worker's HTTP surface may enqueue a publish job. If this ever fails,
 // a route somewhere started a publish path that phase 1 was required not to add.
+//
+// Coverage note: this test exercises every GET page route plus the POST
+// scenarios above, but it does NOT call POST /drafts/:id/publish-now. That
+// route is the ONE place in worker/app.ts permitted to reach PUBLISH_QUEUE —
+// it is the human-approval action, deliberately excluded here on purpose,
+// not missed. Any OTHER route reaching the queue is a bug. This test alone
+// cannot catch a brand-new route that starts calling enqueueJob(); the
+// source-level guard below ("publish queue call-site guard") is what makes
+// that a hard failure instead of a silent gap in this route list.
 describe("draft-only safety: no route ever reaches the publish queue", () => {
   it("leaves queueSends empty after every GET page route and every POST route this harness exercises", async () => {
-    const worker = createTestWorker();
+    const worker = newWorker();
     const traffic = new TrafficRepository(worker.db);
     const linkRepo = new LinkRepository(worker.db);
 
@@ -184,5 +210,52 @@ describe("draft-only safety: no route ever reaches the publish queue", () => {
     await worker.get("/traffic");
 
     expect(worker.queueSends).toEqual([]);
+  });
+});
+
+// Route-level coverage (above) can only catch a new publishing path if
+// someone remembers to exercise the new route through it. This guard does
+// not depend on that: it reads worker/app.ts as text and pins the exact set
+// of call sites that can reach the publish queue, so a new caller fails the
+// build the moment it is added, not whenever someone thinks to add a test
+// for the route that added it.
+describe("publish queue call-site guard", () => {
+  const source = readFileSync(join(import.meta.dirname, "..", "worker", "app.ts"), "utf8");
+
+  function callSitesOf(pattern: RegExp): Array<{ line: string; n: number }> {
+    return source
+      .split("\n")
+      .map((line, i) => ({ line: line.trim(), n: i + 1 }))
+      .filter((entry) => pattern.test(entry.line));
+  }
+
+  it("only the approved call sites can reach the publish queue via enqueueJob", () => {
+    const callSites = callSitesOf(/\bthis\.enqueueJob\(/);
+    // enqueueJob() is the only path to PUBLISH_QUEUE.send(). Exactly two
+    // callers are legitimate today: enqueueDueSchedules() (the scheduler)
+    // and the POST /drafts/:id/publish-now route (the human-approval
+    // action). If this count changed, a new route now enqueues a publish
+    // job. If that caller is legitimate (e.g. a new phase's approval
+    // gate), update this expected count deliberately — do not raise it to
+    // silence the test without confirming the new call site belongs here.
+    expect(
+      callSites,
+      `expected exactly 2 this.enqueueJob( call sites, found ${callSites.length}:\n${callSites
+        .map((s) => `  L${s.n}: ${s.line}`)
+        .join("\n")}`
+    ).toHaveLength(2);
+  });
+
+  it("PUBLISH_QUEUE.send is only ever called from inside enqueueJob", () => {
+    const callSites = callSitesOf(/\bPUBLISH_QUEUE\.send\(/);
+    // A second direct call site would bypass enqueueJob's single choke
+    // point (job creation, then the queue send) entirely, which is exactly
+    // the kind of accidental new publish path this guard exists to catch.
+    expect(
+      callSites,
+      `expected exactly 1 PUBLISH_QUEUE.send( call site, found ${callSites.length}:\n${callSites
+        .map((s) => `  L${s.n}: ${s.line}`)
+        .join("\n")}`
+    ).toHaveLength(1);
   });
 });
