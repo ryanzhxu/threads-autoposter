@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { db } from "../db/database.js";
+import { db, type DatabaseClient } from "../db/database.js";
 import { normalizeHashtags, slugTitleFromBody } from "../lib/text.js";
 import type { Draft, DraftGenerationMode } from "../types/domain.js";
 
@@ -24,13 +24,15 @@ function mapDraft(row: Record<string, unknown>): Draft {
 }
 
 export class DraftService {
+  constructor(private readonly database: DatabaseClient = db) {}
+
   listDrafts(): Draft[] {
-    const rows = db.prepare("SELECT * FROM drafts ORDER BY updated_at DESC").all() as Record<string, unknown>[];
+    const rows = this.database.prepare("SELECT * FROM drafts ORDER BY updated_at DESC").all() as Record<string, unknown>[];
     return rows.map(mapDraft);
   }
 
   getDraft(id: string): Draft | null {
-    const row = db.prepare("SELECT * FROM drafts WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    const row = this.database.prepare("SELECT * FROM drafts WHERE id = ?").get(id) as Record<string, unknown> | undefined;
     return row ? mapDraft(row) : null;
   }
 
@@ -54,7 +56,7 @@ export class DraftService {
     const generationMode = input.generationMode ?? existing?.generationMode ?? "manual";
     const generationDetail = input.generationDetail ?? existing?.generationDetail ?? "";
 
-    db.prepare(
+    this.database.prepare(
       `
         INSERT INTO drafts (
           id, title, prompt, status, body, hashtags, source_url, audience, tone, notes,
@@ -96,14 +98,7 @@ export class DraftService {
   }
 
   deleteDraft(id: string): void {
-    db.prepare("DELETE FROM drafts WHERE id = ?").run(id);
+    this.database.prepare("DELETE FROM drafts WHERE id = ?").run(id);
   }
 
-  getSegments(draftId: string): string[] | null {
-    const draft = this.getDraft(draftId);
-    if (!draft) {
-      return null;
-    }
-    return splitThreadSegments(draft.body, draft.hashtags);
-  }
 }

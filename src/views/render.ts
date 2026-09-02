@@ -1,8 +1,8 @@
-import { env } from "../config/env.js";
 import { formatDateTime } from "../lib/time.js";
 import { splitThreadSegments } from "../lib/text.js";
-import type { AppSettings, Draft, PublishJob } from "../types/domain.js";
-import type { ScheduleWithDraft } from "../services/schedule-service.js";
+import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
+
+const DEFAULT_APP_NAME = "Threads Autoposter";
 
 function escapeHtml(input: string): string {
   return input
@@ -51,20 +51,21 @@ function nav(active: string): string {
   `;
 }
 
-export function renderPage(input: { title: string; body: string; active: string; flash?: string }): string {
+export function renderPage(input: { title: string; body: string; active: string; flash?: string; appName?: string }): string {
+  const appName = input.appName ?? DEFAULT_APP_NAME;
   return `<!DOCTYPE html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${escapeHtml(input.title)} • ${escapeHtml(env.APP_NAME)}</title>
+        <title>${escapeHtml(input.title)} • ${escapeHtml(appName)}</title>
         <link rel="stylesheet" href="/static/styles/app.css" />
       </head>
       <body>
         <main class="shell">
           <section class="hero">
             <p class="pill warn">Gemini edition • Threads-first scheduling</p>
-            <h1>${escapeHtml(env.APP_NAME)}</h1>
+            <h1>${escapeHtml(appName)}</h1>
             <p>Draft smarter posts, split them into Threads-friendly segments, and exercise the full queue before wiring live credentials.</p>
           </section>
           ${nav(input.active)}
@@ -82,6 +83,7 @@ export function renderDashboardPage(input: {
   jobs: PublishJob[];
   dryRunMode: boolean;
   isConnected: boolean;
+  appName?: string;
 }): string {
   const latestDrafts = input.drafts.slice(0, 5);
   const latestJobs = input.jobs.slice(0, 5);
@@ -89,6 +91,7 @@ export function renderDashboardPage(input: {
   return renderPage({
     title: "Overview",
     active: "/",
+    appName: input.appName,
     body: `
       <section class="grid three">
         <article class="card"><h2>Drafts</h2><p class="stat">${input.drafts.length}</p><p class="muted">Saved ideas and ready-to-post copy.</p></article>
@@ -144,6 +147,7 @@ export function renderDraftsPage(input: {
   selectedDraft: Draft | null;
   settings: AppSettings;
   flash?: string;
+  appName?: string;
 }): string {
   const draft = input.selectedDraft;
   const segmentPreview = draft ? splitThreadSegments(draft.body, draft.hashtags) : [];
@@ -151,6 +155,7 @@ export function renderDraftsPage(input: {
   return renderPage({
     title: "Drafts",
     active: "/drafts",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="grid two">
@@ -238,10 +243,12 @@ export function renderSchedulesPage(input: {
   schedules: ScheduleWithDraft[];
   defaultTimeZone: string;
   flash?: string;
+  appName?: string;
 }): string {
   return renderPage({
     title: "Schedules",
     active: "/schedules",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="grid two">
@@ -309,10 +316,11 @@ export function renderSchedulesPage(input: {
   });
 }
 
-export function renderHistoryPage(input: { jobs: PublishJob[]; flash?: string }): string {
+export function renderHistoryPage(input: { jobs: PublishJob[]; flash?: string; appName?: string }): string {
   return renderPage({
     title: "History",
     active: "/history",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="card">
@@ -350,10 +358,12 @@ export function renderSettingsPage(input: {
   hasThreadsEnv: boolean;
   hasGeminiEnv: boolean;
   flash?: string;
+  appName?: string;
 }): string {
   return renderPage({
     title: "Settings",
     active: "/settings",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="grid two">

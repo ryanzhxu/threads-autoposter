@@ -1,16 +1,16 @@
-import { db } from "./database.js";
+import { db, type DatabaseClient } from "./database.js";
 
-function ensureDraftColumn(columnName: string, definition: string): void {
-  const columns = db.prepare("PRAGMA table_info(drafts)").all() as Array<{ name: string }>;
+function ensureDraftColumn(database: DatabaseClient, columnName: string, definition: string): void {
+  const columns = database.prepare("PRAGMA table_info(drafts)").all() as Array<{ name: string }>;
   if (columns.some((column) => column.name === columnName)) {
     return;
   }
 
-  db.exec(`ALTER TABLE drafts ADD COLUMN ${definition}`);
+  database.exec(`ALTER TABLE drafts ADD COLUMN ${definition}`);
 }
 
-export function initializeSchema(): void {
-  db.exec(`
+export function initializeSchema(database: DatabaseClient = db): void {
+  database.exec(`
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL,
@@ -92,6 +92,6 @@ export function initializeSchema(): void {
       ON publish_jobs(status, created_at DESC);
   `);
 
-  ensureDraftColumn("generation_mode", "generation_mode TEXT NOT NULL DEFAULT 'manual'");
-  ensureDraftColumn("generation_detail", "generation_detail TEXT NOT NULL DEFAULT ''");
+  ensureDraftColumn(database, "generation_mode", "generation_mode TEXT NOT NULL DEFAULT 'manual'");
+  ensureDraftColumn(database, "generation_detail", "generation_detail TEXT NOT NULL DEFAULT ''");
 }

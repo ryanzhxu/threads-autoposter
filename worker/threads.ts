@@ -1,0 +1,180 @@
+import type { AsyncThreadsPublisher } from "../src/ports/async-publishing.js";
+import type { Env } from "./types.js";
+
+function providerError(status: number, body: string): Error & { status?: number } {
+  let detail = body;
+  try {
+    const parsed = JSON.parse(body) as { error?: { message?: string; type?: string; code?: number; error_subcode?: number } };
+    const error = parsed.error;
+    if (error) detail = [error.message, error.type, error.code, error.error_subcode].filter(Boolean).join(" ");
+  } catch {
+    // keep the raw response body
+  }
+  const result = new Error(`Threads API ${status}: ${detail}`) as Error & { status?: number };
+  result.status = status;
+  return result;
+}
+
+async function json(response: Response): Promise<Record<string, unknown>> {
+  return (await response.json()) as Record<string, unknown>;
+}
+
+export class WorkerThreadsClient implements AsyncThreadsPublisher {
+  // fetch must stay bound to the global scope. Held as an instance property and called
+  // as this.fetcher(...), the runtime rebinds `this` to the client and Workers throws
+  // "Illegal invocation". Binding here keeps the fetcher injectable for tests.
+  constructor(private readonly env: Env, private readonly fetcher: typeof fetch = fetch.bind(globalThis)) {}
+
+  private get configured(): boolean {
+    return Boolean(this.env.THREADS_APP_ID && this.env.THREADS_APP_SECRET && this.env.THREADS_REDIRECT_URI);
+  }
+
+  buildAuthUrl(state: string): string {
+    if (!this.configured) throw new Error("Threads app configuration is incomplete");
+    const url = new URL(this.env.THREADS_AUTH_BASE_URL);
+    url.searchParams.set("client_id", this.env.THREADS_APP_ID as string);
+    url.searchParams.set("redirect_uri", this.env.THREADS_REDIRECT_URI as string);
+    url.searchParams.set("scope", this.env.THREADS_SCOPES);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("state", state);
+    return url.toString();
+  }
+
+  async exchangeCode(code: string): Promise<{ access_token: string }> {
+    if (!this.configured) throw new Error("Threads app configuration is incomplete");
+    const response = await this.fetcher(`${this.env.THREADS_API_BASE_URL}/oauth/access_token`, {
+      method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: this.env.THREADS_APP_ID as string, client_secret: this.env.THREADS_APP_SECRET as string, grant_type: "authorization_code", redirect_uri: this.env.THREADS_REDIRECT_URI as string, code })
+    });
+    if (!response.ok) throw providerError(response.status, await response.text());
+    return (await json(response)) as { access_token: string };
+  }
+
+  /**
+   * Trade the one-hour token from the OAuth callback for a 60-day one.
+   * Threads short-lived tokens expire an hour after issue, so without this the very
+   * first scheduled post after connecting fails with OAuthException 190.
+   */
+  async exchangeForLongLivedToken(shortLivedToken: string): Promise<{ access_token: string; expires_in: number }> {
+    const url = new URL(`${this.env.THREADS_API_BASE_URL}/access_token`);
+    url.searchParams.set("grant_type", "th_exchange_token");
+    url.searchParams.set("client_secret", this.env.THREADS_APP_SECRET as string);
+    url.searchParams.set("access_token", shortLivedToken);
+    const response = await this.fetcher(url, { method: "GET" });
+    if (!response.ok) throw providerError(response.status, await response.text());
+    const data = await json(response);
+    const token = String(data.access_token ?? "");
+    if (!token) throw new Error("Long-lived token exchange returned no access_token");
+    return { access_token: token, expires_in: Number(data.expires_in ?? 0) };
+  }
+
+  /** Extend a long-lived token. Valid once the token is at least 24 hours old. */
+  async refreshLongLivedToken(longLivedToken: string): Promise<{ access_token: string; expires_in: number }> {
+    const url = new URL(`${this.env.THREADS_API_BASE_URL}/refresh_access_token`);
+    url.searchParams.set("grant_type", "th_refresh_token");
+    url.searchParams.set("access_token", longLivedToken);
+    const response = await this.fetcher(url, { method: "GET" });
+    if (!response.ok) throw providerError(response.status, await response.text());
+    const data = await json(response);
+    const token = String(data.access_token ?? "");
+    if (!token) throw new Error("Token refresh returned no access_token");
+    return { access_token: token, expires_in: Number(data.expires_in ?? 0) };
+  }
+
+  async getProfile(accessToken: string): Promise<{ id: string; username?: string; name?: string; [key: string]: unknown }> {
+    const url = new URL(`${this.env.THREADS_API_BASE_URL}/me`);
+    url.searchParams.set("fields", "id,username,name,threads_profile_picture_url");
+    url.searchParams.set("access_token", accessToken);
+    const response = await this.fetcher(url, { method: "GET" });
+    if (!response.ok) throw providerError(response.status, await response.text());
+    return (await json(response)) as { id: string; username?: string; name?: string; [key: string]: unknown };
+  }
+
+  /**
+   * Confirm a media URL really serves media before handing it to Meta.
+   * Cloudflare Pages answers unknown paths with index.html and HTTP 200 rather than
+   * a 404, so a mistyped filename would send Meta a web page and fail the container
+   * with an error that names nothing useful. Fail here instead, where the cause is clear.
+   */
+  private async assertMediaReachable(mediaUrl: string): Promise<void> {
+    let response: Response;
+    try {
+      response = await this.fetcher(mediaUrl, { method: "HEAD" });
+    } catch (cause) {
+      throw new Error(`Media URL unreachable: ${mediaUrl} (${cause instanceof Error ? cause.message : String(cause)})`);
+    }
+    if (!response.ok) {
+      throw new Error(`Media URL returned HTTP ${response.status}: ${mediaUrl}`);
+    }
+    const type = response.headers.get("content-type") ?? "";
+    if (!/^video\/|^image\//.test(type)) {
+      throw new Error(`Media URL served "${type}" instead of video/* or image/*: ${mediaUrl}. The host is probably returning a fallback page for a path that does not exist.`);
+    }
+  }
+
+  /** Poll a media container until Meta finishes transcoding. Text containers skip this. */
+  private async awaitContainerReady(accessToken: string, containerId: string): Promise<void> {
+    const deadline = Date.now() + 90_000;
+    let delayMs = 2_000;
+    while (Date.now() < deadline) {
+      const statusUrl = new URL(`${this.env.THREADS_API_BASE_URL}/${containerId}`);
+      statusUrl.searchParams.set("fields", "status,error_message");
+      statusUrl.searchParams.set("access_token", accessToken);
+      const response = await this.fetcher(statusUrl, { method: "GET" });
+      if (!response.ok) throw providerError(response.status, await response.text());
+      const data = await json(response);
+      const status = String(data.status ?? "");
+      if (status === "FINISHED") return;
+      if (status === "ERROR" || status === "EXPIRED") {
+        throw new Error(`Threads container ${status}: ${String(data.error_message ?? "no detail")}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      delayMs = Math.min(delayMs * 1.5, 8_000);
+    }
+    throw new Error(`Threads container ${containerId} did not reach FINISHED within 90s`);
+  }
+
+  /**
+   * topicTag is sent as Meta's `topic_tag` parameter, which is the documented preferred
+   * method. Inline #hashtags in the body are "kept for backwards compatibility" and
+   * forbid spaces — which is why phrase tags like "daily games" had to be collapsed
+   * before. The parameter accepts 1-50 chars including spaces; no periods or ampersands.
+   * One tag per post, so it rides on the first segment only.
+   */
+  async publishThread(accessToken: string, segments: string[], mediaUrl?: string, topicTag?: string): Promise<{ postId: string; permalink: string }> {
+    if (mediaUrl) await this.assertMediaReachable(mediaUrl);
+    let replyToId = "";
+    let firstPostId = "";
+    for (const [index, segment] of segments.entries()) {
+      // Media rides on the first segment only; later segments are replies in the chain.
+      const attachMedia = Boolean(mediaUrl) && index === 0;
+      const createBody = new URLSearchParams({ media_type: attachMedia ? "VIDEO" : "TEXT", text: segment, access_token: accessToken });
+      if (attachMedia) createBody.set("video_url", mediaUrl as string);
+      if (topicTag && index === 0) {
+        const clean = topicTag.replace(/[.&]/g, "").trim().slice(0, 50);
+        if (clean) createBody.set("topic_tag", clean);
+      }
+      if (replyToId) createBody.set("reply_to_id", replyToId);
+      const createResponse = await this.fetcher(`${this.env.THREADS_API_BASE_URL}/me/threads`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: createBody });
+      if (!createResponse.ok) throw providerError(createResponse.status, await createResponse.text());
+      const createData = await json(createResponse);
+      const containerId = String(createData.id ?? "");
+      if (!containerId) throw new Error("Threads container creation did not return an id");
+      if (attachMedia) await this.awaitContainerReady(accessToken, containerId);
+      const publishResponse = await this.fetcher(`${this.env.THREADS_API_BASE_URL}/me/threads_publish`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ creation_id: containerId, access_token: accessToken }) });
+      if (!publishResponse.ok) throw providerError(publishResponse.status, await publishResponse.text());
+      const publishData = await json(publishResponse);
+      const postId = String(publishData.id ?? "");
+      if (!postId) throw new Error("Threads publish did not return a post id");
+      if (!firstPostId) firstPostId = postId;
+      replyToId = postId;
+    }
+    const detailUrl = new URL(`${this.env.THREADS_API_BASE_URL}/${firstPostId}`);
+    detailUrl.searchParams.set("fields", "id,permalink");
+    detailUrl.searchParams.set("access_token", accessToken);
+    const detailResponse = await this.fetcher(detailUrl, { method: "GET" });
+    if (!detailResponse.ok) return { postId: firstPostId, permalink: "" };
+    const details = await json(detailResponse);
+    return { postId: firstPostId, permalink: String(details.permalink ?? "") };
+  }
+}

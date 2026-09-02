@@ -1,6 +1,18 @@
 import { env } from "../config/env.js";
 import { log } from "../lib/log.js";
 
+export interface ThreadsServiceConfig {
+  THREADS_APP_ID?: string;
+  THREADS_APP_SECRET?: string;
+  THREADS_REDIRECT_URI?: string;
+  THREADS_SCOPES: string;
+  THREADS_API_BASE_URL: string;
+  THREADS_AUTH_BASE_URL: string;
+  hasThreadsAppConfig: boolean;
+}
+
+export type FetchPort = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+
 interface TokenResponse {
   access_token: string;
   user_id?: string;
@@ -50,34 +62,39 @@ function formatThreadsError(status: number, rawBody: string): string {
 }
 
 export class ThreadsService {
+  constructor(
+    private readonly config: ThreadsServiceConfig = env,
+    private readonly fetcher: FetchPort = fetch.bind(globalThis)
+  ) {}
+
   buildAuthUrl(state: string): string {
-    if (!env.hasThreadsAppConfig) {
+    if (!this.config.hasThreadsAppConfig) {
       throw new Error("Threads app configuration is incomplete");
     }
 
-    const url = new URL(env.THREADS_AUTH_BASE_URL);
-    url.searchParams.set("client_id", env.THREADS_APP_ID as string);
-    url.searchParams.set("redirect_uri", env.THREADS_REDIRECT_URI as string);
-    url.searchParams.set("scope", env.THREADS_SCOPES);
+    const url = new URL(this.config.THREADS_AUTH_BASE_URL);
+    url.searchParams.set("client_id", this.config.THREADS_APP_ID as string);
+    url.searchParams.set("redirect_uri", this.config.THREADS_REDIRECT_URI as string);
+    url.searchParams.set("scope", this.config.THREADS_SCOPES);
     url.searchParams.set("response_type", "code");
     url.searchParams.set("state", state);
     return url.toString();
   }
 
   async exchangeCode(code: string): Promise<TokenResponse> {
-    if (!env.hasThreadsAppConfig) {
+    if (!this.config.hasThreadsAppConfig) {
       throw new Error("Threads app configuration is incomplete");
     }
 
     const body = new URLSearchParams({
-      client_id: env.THREADS_APP_ID as string,
-      client_secret: env.THREADS_APP_SECRET as string,
+      client_id: this.config.THREADS_APP_ID as string,
+      client_secret: this.config.THREADS_APP_SECRET as string,
       grant_type: "authorization_code",
-      redirect_uri: env.THREADS_REDIRECT_URI as string,
+      redirect_uri: this.config.THREADS_REDIRECT_URI as string,
       code
     });
 
-    const response = await fetch(`${env.THREADS_API_BASE_URL}/oauth/access_token`, {
+    const response = await this.fetcher(`${this.config.THREADS_API_BASE_URL}/oauth/access_token`, {
       method: "POST",
       headers: {
         "content-type": "application/x-www-form-urlencoded"
@@ -96,11 +113,11 @@ export class ThreadsService {
   }
 
   async getProfile(accessToken: string): Promise<ThreadsProfile> {
-    const url = new URL(`${env.THREADS_API_BASE_URL}/me`);
+    const url = new URL(`${this.config.THREADS_API_BASE_URL}/me`);
     url.searchParams.set("fields", "id,username,name,threads_profile_picture_url");
     url.searchParams.set("access_token", accessToken);
 
-    const response = await fetch(url, { method: "GET" });
+    const response = await this.fetcher(url, { method: "GET" });
     if (!response.ok) {
       const message = await readResponseBody(response);
       const formatted = formatThreadsError(response.status, message);
@@ -121,7 +138,7 @@ export class ThreadsService {
     });
 
     for (const [index, segment] of segments.entries()) {
-      const createUrl = new URL(`${env.THREADS_API_BASE_URL}/me/threads`);
+      const createUrl = new URL(`${this.config.THREADS_API_BASE_URL}/me/threads`);
       const createBody = new URLSearchParams({
         media_type: "TEXT",
         text: segment,
@@ -138,7 +155,7 @@ export class ThreadsService {
         hasReplyToId: Boolean(replyToId)
       });
 
-      const createResponse = await fetch(createUrl, {
+      const createResponse = await this.fetcher(createUrl, {
         method: "POST",
         headers: {
           "content-type": "application/x-www-form-urlencoded"
@@ -176,7 +193,7 @@ export class ThreadsService {
         containerId: createData.id
       });
 
-      const publishResponse = await fetch(`${env.THREADS_API_BASE_URL}/me/threads_publish`, {
+      const publishResponse = await this.fetcher(`${this.config.THREADS_API_BASE_URL}/me/threads_publish`, {
         method: "POST",
         headers: {
           "content-type": "application/x-www-form-urlencoded"
@@ -210,11 +227,11 @@ export class ThreadsService {
       replyToId = publishData.id;
     }
 
-    const detailsUrl = new URL(`${env.THREADS_API_BASE_URL}/${firstPostId}`);
+    const detailsUrl = new URL(`${this.config.THREADS_API_BASE_URL}/${firstPostId}`);
     detailsUrl.searchParams.set("fields", "id,permalink");
     detailsUrl.searchParams.set("access_token", accessToken);
 
-    const detailResponse = await fetch(detailsUrl, { method: "GET" });
+    const detailResponse = await this.fetcher(detailsUrl, { method: "GET" });
     if (!detailResponse.ok) {
       const detailMessage = await readResponseBody(detailResponse);
       log("warn", "Threads permalink lookup failed", {

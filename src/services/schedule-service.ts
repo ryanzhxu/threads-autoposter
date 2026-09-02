@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { db } from "../db/database.js";
+import { db, type DatabaseClient } from "../db/database.js";
 import { computeNextRun } from "../lib/time.js";
-import type { Schedule, ScheduleType } from "../types/domain.js";
+import type { Schedule, ScheduleType, ScheduleWithDraft } from "../types/domain.js";
 
 function mapSchedule(row: Record<string, unknown>): Schedule {
   return {
@@ -22,13 +22,11 @@ function mapSchedule(row: Record<string, unknown>): Schedule {
   };
 }
 
-export interface ScheduleWithDraft extends Schedule {
-  draftTitle: string;
-}
-
 export class ScheduleService {
+  constructor(private readonly database: DatabaseClient = db) {}
+
   listSchedules(): ScheduleWithDraft[] {
-    const rows = db
+    const rows = this.database
       .prepare(
         `
           SELECT schedules.*, drafts.title AS draft_title
@@ -61,7 +59,7 @@ export class ScheduleService {
       timeZone: input.timeZone
     });
 
-    db.prepare(
+    this.database.prepare(
       `
         INSERT INTO schedules (
           id, draft_id, label, schedule_type, run_at, weekdays, time_of_day, time_zone,
@@ -86,12 +84,12 @@ export class ScheduleService {
   }
 
   getSchedule(id: string): Schedule | null {
-    const row = db.prepare("SELECT * FROM schedules WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+    const row = this.database.prepare("SELECT * FROM schedules WHERE id = ?").get(id) as Record<string, unknown> | undefined;
     return row ? mapSchedule(row) : null;
   }
 
   getDueSchedules(nowIso: string): Schedule[] {
-    const rows = db
+    const rows = this.database
       .prepare("SELECT * FROM schedules WHERE is_active = 1 AND next_run_at <= ? ORDER BY next_run_at ASC")
       .all(nowIso) as Record<string, unknown>[];
 
@@ -100,7 +98,7 @@ export class ScheduleService {
 
   markEnqueued(schedule: Schedule, queuedAt: string): void {
     if (schedule.scheduleType === "once") {
-      db.prepare(
+      this.database.prepare(
         `
           UPDATE schedules
           SET is_active = 0, last_run_at = ?, updated_at = CURRENT_TIMESTAMP
@@ -118,7 +116,7 @@ export class ScheduleService {
       fromDate: new Date(new Date(queuedAt).getTime() + 60_000).toISOString()
     });
 
-    db.prepare(
+    this.database.prepare(
       `
         UPDATE schedules
         SET last_run_at = ?, next_run_at = ?, updated_at = CURRENT_TIMESTAMP
@@ -128,6 +126,6 @@ export class ScheduleService {
   }
 
   deleteSchedule(id: string): void {
-    db.prepare("DELETE FROM schedules WHERE id = ?").run(id);
+    this.database.prepare("DELETE FROM schedules WHERE id = ?").run(id);
   }
 }

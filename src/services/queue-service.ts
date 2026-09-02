@@ -1,39 +1,31 @@
 import { randomUUID } from "node:crypto";
-import { db } from "../db/database.js";
+import { db, type DatabaseClient } from "../db/database.js";
 import { splitThreadSegments } from "../lib/text.js";
 import { log } from "../lib/log.js";
-import type { Draft, JobStatus, PublishJob } from "../types/domain.js";
+import type {
+  DraftRepository,
+  ScheduleRepository,
+  SettingsRepository,
+  SyncPublishJobRepository,
+  ThreadsPublisher
+} from "../ports/publishing.js";
+import type { Draft, PublishJob } from "../types/domain.js";
 import { DraftService } from "./draft-service.js";
 import { ScheduleService } from "./schedule-service.js";
 import { SettingsService } from "./settings-service.js";
 import { ThreadsService } from "./threads-service.js";
-
-function mapJob(row: Record<string, unknown>): PublishJob {
-  return {
-    id: String(row.id),
-    draftId: String(row.draft_id),
-    scheduleId: row.schedule_id ? String(row.schedule_id) : null,
-    contentSnapshot: String(row.content_snapshot),
-    segmentsJson: String(row.segments_json),
-    status: String(row.status) as JobStatus,
-    mode: String(row.mode) as "manual" | "scheduled",
-    errorMessage: String(row.error_message),
-    providerPostId: String(row.provider_post_id),
-    publishedUrl: String(row.published_url),
-    scheduledFor: row.scheduled_for ? String(row.scheduled_for) : null,
-    startedAt: row.started_at ? String(row.started_at) : null,
-    finishedAt: row.finished_at ? String(row.finished_at) : null,
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at)
-  };
-}
+import { SqlitePublishJobRepository } from "./sqlite-publish-job-repository.js";
 
 export class QueueService {
   constructor(
-    private readonly drafts = new DraftService(),
-    private readonly schedules = new ScheduleService(),
-    private readonly settings = new SettingsService(),
-    private readonly threads = new ThreadsService()
+    private readonly drafts: DraftRepository = new DraftService(),
+    private readonly schedules: ScheduleRepository = new ScheduleService(),
+    private readonly settings: SettingsRepository = new SettingsService(),
+    private readonly threads: ThreadsPublisher = new ThreadsService(),
+    private readonly database: DatabaseClient = db,
+    private readonly publishJobs: SyncPublishJobRepository = new SqlitePublishJobRepository(database),
+    private readonly clock: () => Date = () => new Date(),
+    private readonly idGenerator: () => string = randomUUID
   ) {}
 
   private createJobRecord(input: {
@@ -42,41 +34,17 @@ export class QueueService {
     mode: "manual" | "scheduled";
     scheduledFor?: string | null;
   }): PublishJob {
-    const id = randomUUID();
+    const id = this.idGenerator();
     const segments = splitThreadSegments(input.draft.body, input.draft.hashtags);
-
-    db.prepare(
-      `
-        INSERT INTO publish_jobs (
-          id, draft_id, schedule_id, content_snapshot, segments_json, status, mode,
-          error_message, provider_post_id, published_url, scheduled_for, started_at,
-          finished_at, created_at, updated_at
-        )
-        VALUES (?, ?, ?, ?, ?, 'queued', ?, '', '', '', ?, NULL, NULL, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-      `
-    ).run(
-      id,
-      input.draft.id,
-      input.scheduleId ?? null,
-      input.draft.body,
-      JSON.stringify(segments),
-      input.mode,
-      input.scheduledFor ?? null
-    );
-
-    return this.getJob(id) as PublishJob;
+    return this.publishJobs.createJob({ id, draftId: input.draft.id, scheduleId: input.scheduleId, contentSnapshot: input.draft.body, segmentsJson: JSON.stringify(segments), mode: input.mode, scheduledFor: input.scheduledFor });
   }
 
   getJob(id: string): PublishJob | null {
-    const row = db.prepare("SELECT * FROM publish_jobs WHERE id = ?").get(id) as Record<string, unknown> | undefined;
-    return row ? mapJob(row) : null;
+    return this.publishJobs.getJob(id);
   }
 
   listRecentJobs(limit = 30): PublishJob[] {
-    const rows = db
-      .prepare("SELECT * FROM publish_jobs ORDER BY created_at DESC LIMIT ?")
-      .all(limit) as Record<string, unknown>[];
-    return rows.map(mapJob);
+    return this.publishJobs.listRecentJobs(limit);
   }
 
   enqueueManualDraft(draftId: string): PublishJob {
@@ -116,13 +84,10 @@ export class QueueService {
   }
 
   async processQueue(): Promise<number> {
-    const queuedRows = db
-      .prepare("SELECT * FROM publish_jobs WHERE status = 'queued' ORDER BY created_at ASC")
-      .all() as Record<string, unknown>[];
+    const queuedJobs = this.publishJobs.listQueuedJobs();
 
     let processed = 0;
-    for (const row of queuedRows) {
-      const job = mapJob(row);
+    for (const job of queuedJobs) {
       const draft = this.drafts.getDraft(job.draftId);
       let segments: string[] = [];
       try {
@@ -132,7 +97,7 @@ export class QueueService {
       }
       if (!draft) {
         log("warn", "Queued publish job missing draft", { jobId: job.id, draftId: job.draftId });
-        this.markFailed(job.id, "Draft missing during publish");
+        this.publishJobs.markFailed(job.id, "Draft missing during publish", this.clock().toISOString());
         processed += 1;
         continue;
       }
@@ -145,9 +110,7 @@ export class QueueService {
         segmentCount: segments.length
       });
 
-      db.prepare(
-        "UPDATE publish_jobs SET status = 'publishing', started_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-      ).run(new Date().toISOString(), job.id);
+      this.publishJobs.markPublishing(job.id, this.clock().toISOString());
 
       try {
         const settings = this.settings.getSettings();
@@ -161,22 +124,24 @@ export class QueueService {
             dryRunMode: settings.dryRunMode,
             hasConnection: Boolean(connection?.accessToken)
           });
-          this.markCompleted(job.id, "simulated", {
+          this.publishJobs.markCompleted(job.id, "simulated", {
             providerPostId: `sim-${job.id.slice(0, 8)}`,
             publishedUrl: "",
             errorMessage: settings.dryRunMode
               ? "Dry-run mode is enabled. No live post was sent."
-              : "Threads account is not connected yet."
+              : "Threads account is not connected yet.",
+            finishedAt: this.clock().toISOString()
           });
         } else if (schedule && !schedule.autoPublish) {
           log("info", "Simulating scheduled publish because auto-publish is disabled", {
             jobId: job.id,
             scheduleId: schedule.id
           });
-          this.markCompleted(job.id, "simulated", {
+          this.publishJobs.markCompleted(job.id, "simulated", {
             providerPostId: `hold-${job.id.slice(0, 8)}`,
             publishedUrl: "",
-            errorMessage: "Schedule fired, but auto-publish is disabled for this schedule."
+            errorMessage: "Schedule fired, but auto-publish is disabled for this schedule.",
+            finishedAt: this.clock().toISOString()
           });
         } else {
           log("info", "Attempting live Threads publish", {
@@ -185,10 +150,11 @@ export class QueueService {
             segmentCount: segments.length
           });
           const result = await this.threads.publishThread(connection.accessToken, segments);
-          this.markCompleted(job.id, "published", {
+          this.publishJobs.markCompleted(job.id, "published", {
             providerPostId: result.postId,
             publishedUrl: result.permalink,
-            errorMessage: ""
+            errorMessage: "",
+            finishedAt: this.clock().toISOString()
           });
           log("info", "Publish job completed", {
             jobId: job.id,
@@ -201,7 +167,7 @@ export class QueueService {
           jobId: job.id,
           error: error instanceof Error ? error.message : String(error)
         });
-        this.markFailed(job.id, error instanceof Error ? error.message : "Unknown publish error");
+        this.publishJobs.markFailed(job.id, error instanceof Error ? error.message : "Unknown publish error", this.clock().toISOString());
       }
 
       processed += 1;
@@ -210,27 +176,4 @@ export class QueueService {
     return processed;
   }
 
-  private markCompleted(
-    id: string,
-    status: Extract<JobStatus, "published" | "simulated">,
-    input: { providerPostId: string; publishedUrl: string; errorMessage: string }
-  ): void {
-    db.prepare(
-      `
-        UPDATE publish_jobs
-        SET status = ?, provider_post_id = ?, published_url = ?, error_message = ?, finished_at = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `
-    ).run(status, input.providerPostId, input.publishedUrl, input.errorMessage, new Date().toISOString(), id);
-  }
-
-  private markFailed(id: string, message: string): void {
-    db.prepare(
-      `
-        UPDATE publish_jobs
-        SET status = 'failed', error_message = ?, finished_at = ?, updated_at = CURRENT_TIMESTAMP
-        WHERE id = ?
-      `
-    ).run(message, new Date().toISOString(), id);
-  }
 }

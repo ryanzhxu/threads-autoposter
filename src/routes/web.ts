@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import { env } from "../config/env.js";
+import { completeThreadsOAuth } from "../lib/oauth.js";
 import { GeminiService } from "../services/gemini-service.js";
 import { QueueService } from "../services/queue-service.js";
 import { ScheduleService } from "../services/schedule-service.js";
@@ -273,23 +274,16 @@ webRouter.get("/auth/threads/callback", async (req, res) => {
     const code = typeof req.query.code === "string" ? req.query.code : "";
     const state = typeof req.query.state === "string" ? req.query.state : "";
 
-    if (!code) {
-      throw new Error("Missing code");
-    }
-    if (!state || state !== req.cookies?.threads_oauth_state) {
-      throw new Error("Invalid OAuth state");
-    }
-
-    const token = await threads.exchangeCode(code);
-    const profile = await threads.getProfile(token.access_token);
-
-    settings.saveThreadsConnection({
-      accountId: profile.id,
-      accountName: profile.username || profile.name || profile.id,
-      accessToken: token.access_token,
-      scopes: env.THREADS_SCOPES,
-      metadata: profile as unknown as Record<string, unknown>
-    });
+    await completeThreadsOAuth(
+      {
+        code,
+        expectedState: req.cookies?.threads_oauth_state,
+        receivedState: state,
+        scopes: env.THREADS_SCOPES
+      },
+      threads,
+      settings
+    );
 
     res.clearCookie("threads_oauth_state");
     redirectWithFlash(res, "/settings", "Threads account connected.");

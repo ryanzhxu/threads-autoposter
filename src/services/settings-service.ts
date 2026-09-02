@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { db } from "../db/database.js";
+import { db, type DatabaseClient } from "../db/database.js";
 import type { AppSettings, Connection } from "../types/domain.js";
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -14,8 +14,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   dryRunMode: true
 };
 
-function upsertSetting(key: string, value: string): void {
-  db.prepare(
+function upsertSetting(database: DatabaseClient, key: string, value: string): void {
+  database.prepare(
     `
       INSERT INTO app_settings (key, value, updated_at)
       VALUES (?, ?, CURRENT_TIMESTAMP)
@@ -47,8 +47,10 @@ function mapConnection(row: Record<string, unknown> | undefined): Connection | n
 }
 
 export class SettingsService {
+  constructor(private readonly database: DatabaseClient = db) {}
+
   getSettings(): AppSettings {
-    const rows = db.prepare("SELECT key, value FROM app_settings").all() as Array<{ key: string; value: string }>;
+    const rows = this.database.prepare("SELECT key, value FROM app_settings").all() as Array<{ key: string; value: string }>;
     const settings = { ...DEFAULT_SETTINGS };
 
     for (const row of rows) {
@@ -95,26 +97,26 @@ export class SettingsService {
   }
 
   saveSettings(input: AppSettings): void {
-    upsertSetting("brandName", input.brandName);
-    upsertSetting("brandVoice", input.brandVoice);
-    upsertSetting("defaultAudience", input.defaultAudience);
-    upsertSetting("defaultTone", input.defaultTone);
-    upsertSetting("websiteUrl", input.websiteUrl);
-    upsertSetting("callToAction", input.callToAction);
-    upsertSetting("signature", input.signature);
-    upsertSetting("postingGoals", input.postingGoals);
-    upsertSetting("dryRunMode", input.dryRunMode ? "true" : "false");
+    upsertSetting(this.database, "brandName", input.brandName);
+    upsertSetting(this.database, "brandVoice", input.brandVoice);
+    upsertSetting(this.database, "defaultAudience", input.defaultAudience);
+    upsertSetting(this.database, "defaultTone", input.defaultTone);
+    upsertSetting(this.database, "websiteUrl", input.websiteUrl);
+    upsertSetting(this.database, "callToAction", input.callToAction);
+    upsertSetting(this.database, "signature", input.signature);
+    upsertSetting(this.database, "postingGoals", input.postingGoals);
+    upsertSetting(this.database, "dryRunMode", input.dryRunMode ? "true" : "false");
   }
 
   getThreadsConnection(): Connection | null {
-    const row = db
+    const row = this.database
       .prepare("SELECT * FROM connections WHERE provider = ? ORDER BY updated_at DESC LIMIT 1")
       .get("threads") as Record<string, unknown> | undefined;
     return mapConnection(row);
   }
 
   clearThreadsConnection(): void {
-    db.prepare("DELETE FROM connections WHERE provider = ?").run("threads");
+    this.database.prepare("DELETE FROM connections WHERE provider = ?").run("threads");
   }
 
   saveThreadsConnection(input: {
@@ -130,7 +132,7 @@ export class SettingsService {
     const id = existing?.id ?? randomUUID();
     const metadataJson = JSON.stringify(input.metadata ?? {});
 
-    db.prepare(
+    this.database.prepare(
       `
         INSERT INTO connections (
           id, provider, account_id, account_name, access_token, refresh_token,
