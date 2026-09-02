@@ -34,4 +34,63 @@ describe("migrations", () => {
 
     expect(row?.n).toBe(0);
   });
+
+  it("creates the phase 1 traffic tables", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const tables = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all<{ name: string }>();
+    const names = tables.results.map((t) => t.name);
+
+    expect(names).toContain("products");
+    expect(names).toContain("traffic_sources");
+    expect(names).toContain("traffic_daily");
+  });
+
+  it("seeds the Quirky product row", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const row = await db
+      .prepare("SELECT slug, name, url, status FROM products WHERE slug = ?")
+      .bind("quirky")
+      .first<{ slug: string; name: string; url: string; status: string }>();
+
+    expect(row?.name).toBe("Quirky");
+    expect(row?.url).toBe("https://quirky.gg");
+    expect(row?.status).toBe("active");
+  });
+
+  it("keeps geo_signals, because its data is not migrated yet", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const row = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='geo_signals'")
+      .first<{ name: string }>();
+    expect(row?.name).toBe("geo_signals");
+  });
+
+  it("enforces one row per product, date, and metric", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const productId = (
+      await db.prepare("SELECT id FROM products WHERE slug='quirky'").first<{ id: string }>()
+    )?.id as string;
+
+    const insert =
+      "INSERT INTO traffic_daily (product_id, date, metric, value, source, updated_at) VALUES (?, ?, ?, ?, ?, ?)";
+    await db.prepare(insert).bind(productId, "2026-08-31", "pageviews", 10, "cloudflare_zone", "t").run();
+
+    await expect(
+      db.prepare(insert).bind(productId, "2026-08-31", "pageviews", 99, "cloudflare_zone", "t").run()
+    ).rejects.toThrow();
+  });
+
+  it("re-running 0004 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
 });
