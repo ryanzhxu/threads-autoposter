@@ -207,10 +207,13 @@ export class WorkerApp {
         `https://quirky.gg/api/geo-top?key=${encodeURIComponent(this.env.STATS_KEY)}&n=10`
       );
       if (!response.ok) return;
-      const data = await response.json<{
+      // Cast rather than response.json<T>(): that generic is a Workers runtime
+      // extension, and worker/tsconfig.json declares lib DOM, whose json() takes
+      // no type argument. Casting keeps the type without adding workers-types.
+      const data = (await response.json()) as {
         ok: boolean; sampled: boolean; minPlays: number; generated: string;
         pairs: Array<{ game: string; region: string; opens: number; plays: number; score: number }>;
-      }>();
+      };
       if (!data.ok) return;
 
       const checkedAt = new Date().toISOString();
