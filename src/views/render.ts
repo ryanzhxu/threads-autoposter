@@ -13,6 +13,21 @@ export function escapeHtml(input: string): string {
     .replaceAll("'", "&#39;");
 }
 
+// escapeHtml makes a string safe as TEXT. A URL in an href needs more: a
+// javascript: or data: URI contains none of the characters escapeHtml
+// replaces, so it would render as a live link.
+export function safeHref(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return escapeHtml(parsed.toString());
+    }
+  } catch {
+    // fall through
+  }
+  return "#";
+}
+
 function statusPill(status: string): string {
   const tone =
     status === "published" || status === "ready"

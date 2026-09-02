@@ -1,4 +1,4 @@
-import { escapeHtml, renderPage } from "./render.js";
+import { escapeHtml, renderPage, safeHref } from "./render.js";
 import type { Product, TrafficSource } from "../../worker/traffic/repository.js";
 
 export interface ProductTraffic {
@@ -129,7 +129,7 @@ export function renderTrafficPage(input: TrafficPageInput): string {
         <article class="card" style="margin-bottom: 18px;">
           <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px;">
             <h2>${escapeHtml(entry.product.name)}</h2>
-            <a class="mono" href="${escapeHtml(entry.product.url)}">${escapeHtml(entry.product.url)}</a>
+            <a class="mono" href="${safeHref(entry.product.url)}">${escapeHtml(entry.product.url)}</a>
           </div>
           ${metrics.length === 0 ? `<p class="muted">No metrics recorded in the last ${input.days} days.</p>` : ""}
           ${metrics.map((metric) => metricBlock(metric, entry.series[metric])).join("")}

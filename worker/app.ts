@@ -416,17 +416,25 @@ export class WorkerApp {
       const traffic = new TrafficRepository(this.env.DB);
       const days = 30;
       const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-      const allSources = await traffic.listActiveSources();
+      const [allSources, allProducts] = await Promise.all([traffic.listActiveSources(), traffic.listProducts()]);
 
-      const products = [];
-      for (const product of await traffic.listProducts()) {
-        const metrics = [...new Set((await traffic.listDaily(product.id, since)).map((p) => p.metric))];
-        const series: Record<string, Array<{ date: string; value: number | null }>> = {};
-        for (const metric of metrics) {
-          series[metric] = await traffic.seriesFor(product.id, metric, since);
-        }
-        products.push({ product, series, sources: allSources.filter((s) => s.productId === product.id) });
-      }
+      // Per-product work is independent, and within a product each metric's series is
+      // an independent D1 round trip: run both fan-outs concurrently instead of awaiting
+      // one at a time. Promise.all preserves array order, so products stay in
+      // listProducts order and each series lands under its own metric key regardless of
+      // which round trip finishes first.
+      const products = await Promise.all(
+        allProducts.map(async (product) => {
+          const metrics = [...new Set((await traffic.listDaily(product.id, since)).map((p) => p.metric))];
+          const series: Record<string, Array<{ date: string; value: number | null }>> = {};
+          await Promise.all(
+            metrics.map(async (metric) => {
+              series[metric] = await traffic.seriesFor(product.id, metric, since);
+            })
+          );
+          return { product, series, sources: allSources.filter((s) => s.productId === product.id) };
+        })
+      );
 
       return html(renderTrafficPage({ appName, products, days, flash: url.searchParams.get("flash") ?? undefined }));
     }

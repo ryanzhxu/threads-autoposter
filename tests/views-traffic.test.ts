@@ -106,4 +106,22 @@ describe("renderTrafficPage", () => {
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
   });
+
+  it("neutralizes a javascript: product url instead of making it a live link", () => {
+    const hostile = { ...product, url: "javascript:alert(1)" };
+    const html = renderTrafficPage({ days: 30, products: [{ product: hostile, series: {}, sources: [] }] });
+    expect(html).toContain('href="#"');
+    expect(html).not.toContain("href=\"javascript:");
+  });
+
+  it("neutralizes a data: product url instead of making it a live link", () => {
+    const hostile = { ...product, url: "data:text/html,<script>alert(1)</script>" };
+    const html = renderTrafficPage({ days: 30, products: [{ product: hostile, series: {}, sources: [] }] });
+    expect(html).toContain('href="#"');
+  });
+
+  it("keeps a normal https url as itself in the href", () => {
+    const html = renderTrafficPage(base);
+    expect(html).toContain('href="https://quirky.gg/"');
+  });
 });
