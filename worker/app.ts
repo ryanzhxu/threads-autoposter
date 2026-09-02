@@ -70,6 +70,13 @@ function renderFlash(path: string, message: string): string {
   return `${url.pathname}${url.search}`;
 }
 
+export class ApprovalRequiredError extends Error {
+  constructor(readonly draftId: string) {
+    super("This draft has no approval. Approve it before publishing.");
+    this.name = "ApprovalRequiredError";
+  }
+}
+
 export class WorkerApp {
   private readonly drafts;
   private readonly schedules;
@@ -86,9 +93,15 @@ export class WorkerApp {
   }
 
   private async enqueueJob(draft: Draft, mode: "manual" | "scheduled", scheduleId?: string | null, scheduledFor?: string | null): Promise<string> {
+    // The single choke point every publish passes through. The DB trigger is
+    // the backstop; this is the check that produces a usable message.
+    const current = await this.drafts.getDraft(draft.id);
+    if (!current?.approvedAt) throw new ApprovalRequiredError(draft.id);
+
     const segments = splitThreadSegments(draft.body, ""); // tag now rides on topic_tag, not the text
     const id = crypto.randomUUID();
     await this.jobs.createJob({ id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments), mode, scheduledFor });
+    await this.drafts.consumeApproval(draft.id);
     await this.env.PUBLISH_QUEUE.send({ jobId: id });
     return id;
   }
@@ -546,11 +559,25 @@ export class WorkerApp {
     }
     const draftDelete = path.match(/^\/drafts\/([^/]+)\/delete$/);
     if (request.method === "POST" && draftDelete) { await drafts.deleteDraft(draftDelete[1]); return redirect("/drafts?flash=Draft%20deleted."); }
+    const approveDraft = path.match(/^\/drafts\/([^/]+)\/approve$/);
+    if (request.method === "POST" && approveDraft) {
+      const draft = await drafts.getDraft(approveDraft[1]);
+      if (!draft || !draft.body.trim()) return redirect("/?flash=Cannot%20approve%20an%20empty%20draft.");
+      await drafts.approveDraft(draft.id, "operator");
+      return redirect("/?flash=Approved.%20It%20can%20publish%20once.");
+    }
     const publishNow = path.match(/^\/drafts\/([^/]+)\/publish-now$/);
     if (request.method === "POST" && publishNow) {
       const draft = await drafts.getDraft(publishNow[1]);
       if (!draft || !draft.body.trim()) return redirect(renderFlash(`/drafts?draftId=${publishNow[1]}`, "Draft body is empty."));
-      await this.enqueueJob(draft, "manual");
+      try {
+        await this.enqueueJob(draft, "manual");
+      } catch (error) {
+        if (error instanceof ApprovalRequiredError) {
+          return redirect(`/drafts?draftId=${draft.id}&flash=${encodeURIComponent("Approval required before publishing.")}`);
+        }
+        throw error;
+      }
       return redirect("/history?flash=Publish%20job%20queued.");
     }
     if (request.method === "POST" && path === "/schedules") {

@@ -259,3 +259,44 @@ describe("publish queue call-site guard", () => {
     ).toHaveLength(1);
   });
 });
+
+describe("the approval gate", () => {
+  it("refuses publish-now for an unapproved draft and queues nothing", async () => {
+    const w = newWorker();
+    const save = await w.postForm("/drafts/save", { body: "a post that was never approved" });
+    expect(save.status).toBe(302);
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body LIKE 'a post that was never%'").first<{ id: string }>())?.id as string;
+
+    const res = await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(res.status).toBe(302);
+    expect(decodeURIComponent(res.headers.get("location") ?? "")).toMatch(/approv/i);
+    expect(w.queueSends).toEqual([]);
+  });
+
+  it("allows publish-now once approved, then consumes the approval", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "an approved post" });
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'an approved post'").first<{ id: string }>())?.id as string;
+
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+    const res = await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(res.status).toBe(302);
+    expect(w.queueSends).toHaveLength(1);
+
+    const after = await w.db.prepare("SELECT approved_at FROM drafts WHERE id = ?").bind(draftId).first<{ approved_at: string | null }>();
+    expect(after?.approved_at).toBeNull();
+  });
+
+  it("refuses a SECOND publish without fresh approval", async () => {
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "publish me twice" });
+    const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'publish me twice'").first<{ id: string }>())?.id as string;
+
+    await w.postForm(`/drafts/${draftId}/approve`, {});
+    await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(w.queueSends).toHaveLength(1);
+
+    await w.postForm(`/drafts/${draftId}/publish-now`, {});
+    expect(w.queueSends).toHaveLength(1);
+  });
+});
