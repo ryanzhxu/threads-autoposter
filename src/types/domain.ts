@@ -38,6 +38,10 @@ export interface Schedule {
   updatedAt: string;
 }
 
+export interface ScheduleWithDraft extends Schedule {
+  draftTitle: string;
+}
+
 export interface Connection {
   id: string;
   provider: string;

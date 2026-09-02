@@ -28,5 +28,8 @@ jobs:
       - name: Run checks
         run: npm run check
 
+      - name: Run worker checks
+        run: npm run worker:check
+
       - name: Test
         run: npm test

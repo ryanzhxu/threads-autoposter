@@ -1,0 +1,16 @@
+{
+  "_note": "HAND-WRITTEN, NOT VERIFIED AGAINST A LIVE API RESPONSE. Constructed from the documented httpRequests1dGroups GraphQL schema (Cloudflare Analytics API) per controller ruling P-8, because no Cloudflare credentials exist on this machine and none may be created. This fixture must be re-recorded from a real `curl` against api.cloudflare.com/client/v4/graphql before the Cloudflare traffic tier is trusted in production. The code under test reads only data.viewer.zones, so this key is ignored at runtime.",
+  "data": {
+    "viewer": {
+      "zones": [
+        {
+          "httpRequests1dGroups": [
+            { "dimensions": { "date": "2026-08-30" }, "sum": { "pageViews": 412, "requests": 1580 }, "uniq": { "uniques": 233 } },
+            { "dimensions": { "date": "2026-08-31" }, "sum": { "pageViews": 508, "requests": 1902 }, "uniq": { "uniques": 291 } }
+          ]
+        }
+      ]
+    },
+    "errors": null
+  }
+}

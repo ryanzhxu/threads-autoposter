@@ -1,6 +1,6 @@
 # Flywheel
 
-A production-leaning starter app for drafting, scheduling, and publishing Threads posts with Gemini-generated copy and Meta Threads OAuth wiring points.
+A Cloudflare Worker (D1 + Queues) for drafting, scheduling, and publishing Threads posts, with Gemini-generated copy and Meta Threads OAuth wiring points.
 
 It is designed to be useful before real credentials are added:
 
@@ -10,19 +10,18 @@ It is designed to be useful before real credentials are added:
 
 ## What is included
 
-- Express + TypeScript app with a server-rendered dashboard
-- SQLite persistence via `better-sqlite3`
+- A single Cloudflare Worker (`worker/`) with a server-rendered dashboard (`src/views/`)
+- D1 persistence, reached through repository adapters in `worker/repositories.ts`
 - Draft editor, AI-assisted generation flow, schedules, history, and settings
-- Background worker that enqueues and processes due jobs
+- A `scheduled()` Cron handler that enqueues due jobs and polls traffic sources; a `queue()` consumer that processes publish jobs
 - Threads-specific content splitting for long posts
-- Meta OAuth start/callback routes with token storage placeholders
-- `.env.example` and setup docs for local HTTPS host aliasing
+- Meta OAuth start/callback routes with token storage in D1
+- `.env.example` documenting the Worker secrets a developer needs to know about
 
 ## Local setup
 
 ```bash
 cd ~/Developer/flywheel
-cp .env.example .env
 npm install
 ```
 
@@ -34,11 +33,13 @@ brew install mkcert
 mkcert threads-local.test
 ```
 
-Then start the app:
+Then start the Worker locally:
 
 ```bash
-npm run dev
+npm run worker:dev
 ```
+
+`wrangler dev` runs against local D1/Queue emulation by default, so no Cloudflare credentials are required for local development.
 
 Open:
 
@@ -47,23 +48,16 @@ Open:
 
 ## Environment wiring
 
-1. Fill in Gemini credentials when ready:
-   - `GEMINI_API_KEY`
-   - optional `GEMINI_MODEL`
-2. Fill in Threads app details when ready:
-   - `THREADS_APP_ID`
-   - `THREADS_APP_SECRET`
-   - `THREADS_REDIRECT_URI`
-3. If you want the server bound somewhere else locally, set:
-   - `HOST`
-3. In Meta app settings, add the exact callback URL:
+The Worker takes configuration from `wrangler.jsonc` `vars` and from Worker secrets set with `wrangler secret put` — there is no `.env` file loaded at runtime. See `.env.example` for the list of secret names and what each is for, and `wrangler.jsonc` for the non-secret vars (`APP_NAME`, `APP_URL`, `DEFAULT_TIME_ZONE`, `DRY_RUN_MODE`, and the Threads/Gemini base URLs).
+
+In Meta app settings, add the exact callback URL for whichever origin you are testing against, e.g.:
    - `https://threads-local.test:8080/auth/threads/callback`
 
 ## Main flows
 
 ### Drafting
 
-Create drafts manually or generate them from a topic, source URL, voice, and audience. Drafts are stored in SQLite and can be published immediately or attached to recurring schedules.
+Create drafts manually or generate them from a topic, source URL, voice, and audience. Drafts are stored in D1 and can be published immediately or attached to recurring schedules.
 
 ### Scheduling
 
@@ -86,40 +80,24 @@ After dependencies are installed:
 
 ```bash
 npm run check
+npm run worker:check
 npm test
 ```
 
-## Render deployment
-
-This repo includes a `render.yaml` blueprint for a single Render free web service.
-
-The important deployment rules are:
-
-- keep secrets out of git
-- set `GEMINI_API_KEY`, `THREADS_APP_ID`, `THREADS_APP_SECRET`, `THREADS_REDIRECT_URI`, and `APP_URL` in Render environment variables
-- keep `HOST=0.0.0.0` and `PORT=10000` on Render
-- free Render services spin down after inactivity and do not support persistent disks
-
-Recommended deploy commands:
+## Deployment
 
 ```bash
-npm install
-npm run build
-npm start
+npm run worker:deploy
 ```
 
-Render uses the `buildCommand` and `startCommand` from `render.yaml`.
-The app listens on `/healthz` for health checks.
-On the free tier, SQLite data lives on an ephemeral filesystem and may be lost on restart, redeploy, or spin-down.
+This runs `wrangler deploy`, which publishes `worker/index.ts` and its bindings (D1, the publish Queue, the Cron trigger, and static assets) as defined in `wrangler.jsonc`. The Worker listens on `/healthz` for health checks.
 
-The Cloudflare Worker/D1/Cron/Queues migration is in progress. The deployed Worker is currently in dry-run mode; production OAuth cutover and Render retirement remain gated. See the staged plan in [docs/cloudflare-migration-plan.md](docs/cloudflare-migration-plan.md).
+The Worker, D1 database, and both queues are deliberately still named `threads-autoposter`. See [HANDOFF.md](HANDOFF.md) for the operator-facing runbook covering the remaining deploy and cutover steps.
 
 ## Logs
 
-- Local logs appear in the terminal running `npm run dev` or `npm start`.
-- Render logs appear on the service page in the Render Dashboard under `Logs`.
-- Set `LOG_LEVEL=debug` if you want more detail about Gemini prompts and responses.
-- The app logs Gemini request start, response status, fallback reasons, and a short preview of bad responses.
+- Local logs appear in the terminal running `npm run worker:dev`.
+- For a deployed Worker, stream live logs with `npx wrangler tail`.
 
 ## Notes on API assumptions
 
@@ -129,4 +107,4 @@ This scaffold is aligned to the currently documented Threads API shape:
 - token exchange and content publishing via `graph.threads.net`
 - publishing through the container-then-publish flow
 
-If Meta changes a field name or adds a required parameter, the adjustment should be isolated mainly to `src/services/threads-service.ts`.
+If Meta changes a field name or adds a required parameter, the adjustment should be isolated mainly to `worker/threads.ts`.

@@ -1,0 +1,108 @@
+import { describe, expect, it } from "vitest";
+import { createTestD1 } from "./helpers/d1.js";
+import { applyAllMigrations } from "./helpers/migrations.js";
+
+describe("migrations", () => {
+  it("applies every migration in order without error", () => {
+    const db = createTestD1();
+    const files = applyAllMigrations(db);
+    expect(files[0]).toBe("0001_initial.sql");
+    expect(files.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("keeps the nine live Quirky drafts addressable by their orbit-handoff prefix", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const row = await db
+      .prepare("SELECT COUNT(*) AS n FROM drafts WHERE generation_detail LIKE 'orbit-handoff%'")
+      .first<{ n: number }>();
+
+    // 0002 seeds 9 English plus 9 HK Cantonese drafts under that prefix.
+    expect(row?.n).toBe(18);
+  });
+
+  it("leaves every seeded draft publishable, meaning it still has a body", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const row = await db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM drafts WHERE generation_detail LIKE 'orbit-handoff%' AND (body IS NULL OR body = '')"
+      )
+      .first<{ n: number }>();
+
+    expect(row?.n).toBe(0);
+  });
+
+  it("creates the phase 1 traffic tables", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const tables = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+      .all<{ name: string }>();
+    const names = tables.results.map((t) => t.name);
+
+    expect(names).toContain("products");
+    expect(names).toContain("traffic_sources");
+    expect(names).toContain("traffic_daily");
+  });
+
+  it("seeds the Quirky product row", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const row = await db
+      .prepare("SELECT slug, name, url, status FROM products WHERE slug = ?")
+      .bind("quirky")
+      .first<{ slug: string; name: string; url: string; status: string }>();
+
+    expect(row?.name).toBe("Quirky");
+    expect(row?.url).toBe("https://quirky.gg");
+    expect(row?.status).toBe("active");
+  });
+
+  it("keeps geo_signals, because its data is not migrated yet", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const row = await db
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='geo_signals'")
+      .first<{ name: string }>();
+    expect(row?.name).toBe("geo_signals");
+  });
+
+  it("enforces one row per product, date, and metric", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const productId = (
+      await db.prepare("SELECT id FROM products WHERE slug='quirky'").first<{ id: string }>()
+    )?.id as string;
+
+    const insert =
+      "INSERT INTO traffic_daily (product_id, date, metric, value, source, updated_at) VALUES (?, ?, ?, ?, ?, ?)";
+    await db.prepare(insert).bind(productId, "2026-08-31", "pageviews", 10, "cloudflare_zone", "t").run();
+
+    await expect(
+      db.prepare(insert).bind(productId, "2026-08-31", "pageviews", 99, "cloudflare_zone", "t").run()
+    ).rejects.toThrow();
+  });
+
+  it("re-running 0004 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
+
+  it("creates the link tables and enforces a unique code", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+
+    const insert = "INSERT INTO links (id, code, product_id, destination_url, created_at) VALUES (?, ?, ?, ?, ?)";
+    await db.prepare(insert).bind("l1", "mkt_aaa111", "prod_quirky", "https://quirky.gg", "t").run();
+
+    await expect(
+      db.prepare(insert).bind("l2", "mkt_aaa111", "prod_quirky", "https://quirky.gg", "t").run()
+    ).rejects.toThrow();
+  });
+});

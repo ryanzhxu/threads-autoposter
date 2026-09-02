@@ -1,0 +1,597 @@
+import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
+import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
+import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
+import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
+import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
+import { WorkerThreadsClient } from "./threads.js";
+import { TrafficRepository } from "./traffic/repository.js";
+import { pollAllTrafficSources } from "./traffic/poll.js";
+import { LinkRepository, handleShortLinkRedirect } from "./links.js";
+import type { Env, MessageBatch } from "./types.js";
+
+const cookieName = "threads_oauth_state";
+/** Renew the Threads token once it is inside this much of its expiry. */
+const RENEW_WINDOW_MS = 10 * 24 * 60 * 60 * 1000;
+
+function redirect(path: string): Response {
+  return new Response(null, { status: 302, headers: { location: path } });
+}
+
+function html(body: string): Response {
+  return new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
+function form(request: Request): Promise<URLSearchParams> {
+  return request.formData().then((data) => {
+    const result = new URLSearchParams();
+    data.forEach((value, key) => result.set(key, String(value)));
+    return result;
+  });
+}
+
+function getCookie(request: Request, name: string): string | undefined {
+  const value = request.headers.get("cookie")?.split(";").map((item) => item.trim()).find((item) => item.startsWith(`${name}=`));
+  return value ? decodeURIComponent(value.slice(name.length + 1)) : undefined;
+}
+
+function appSettingsFromForm(input: URLSearchParams): AppSettings {
+  return {
+    brandName: input.get("brandName") ?? "Your Brand", brandVoice: input.get("brandVoice") ?? "", defaultAudience: input.get("defaultAudience") ?? "",
+    defaultTone: input.get("defaultTone") ?? "", websiteUrl: input.get("websiteUrl") ?? "", callToAction: input.get("callToAction") ?? "",
+    signature: input.get("signature") ?? "", postingGoals: input.get("postingGoals") ?? "", dryRunMode: input.has("dryRunMode")
+  };
+}
+
+function fallbackDraft(topic: string, audience: string, settings: AppSettings, prompt: string) {
+  const lead = topic.trim() || "A smart update worth sharing";
+  const body = [`${lead}`, `A quick take for ${audience || settings.defaultAudience}: the interesting part is not just the headline, but what it changes in practice.`, `My angle: ship the smaller useful version first, learn from the replies, then turn the best response into the next post.`, settings.callToAction].filter(Boolean).join("\n\n");
+  return { title: `${slugTitleFromBody(body)} (${settings.defaultTone})`, body, hashtags: normalizeHashtags("#threads #buildinpublic #ai"), prompt, generationMode: "fallback" as const, generationDetail: "No Gemini API key configured." };
+}
+
+async function generateDraft(input: { topic: string; sourceUrl: string; audience: string; tone: string; notes: string }, settings: AppSettings, env: Env) {
+  const prompt = [`You are writing a Threads post for a brand.`, `Brand: ${settings.brandName}`, `Brand voice: ${settings.brandVoice}`, `Audience: ${input.audience || settings.defaultAudience}`, `Tone: ${input.tone || settings.defaultTone}`, `Goals: ${settings.postingGoals}`, `Website: ${settings.websiteUrl}`, `CTA preference: ${settings.callToAction}`, `Topic: ${input.topic}`, input.sourceUrl ? `Source URL: ${input.sourceUrl}` : "", input.notes ? `Extra notes: ${input.notes}` : "", "Return JSON with keys title, body, hashtags."].filter(Boolean).join("\n");
+  if (!env.GEMINI_API_KEY) return fallbackDraft(input.topic, input.audience, settings, prompt);
+  const response = await fetch(`${env.GEMINI_API_BASE_URL ?? "https://generativelanguage.googleapis.com/v1beta"}/models/${encodeURIComponent(env.GEMINI_MODEL ?? "gemini-2.5-flash")}:generateContent?key=${env.GEMINI_API_KEY}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json" } }) });
+  if (!response.ok) throw new Error(`Gemini generation failed: ${response.status}`);
+  const data = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+  const raw = data.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+  try {
+    const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "")) as { title?: string; body?: string; hashtags?: string };
+    if (!parsed.body?.trim()) return fallbackDraft(input.topic, input.audience, settings, prompt);
+    return { title: parsed.title?.trim() || slugTitleFromBody(parsed.body), body: parsed.body.trim(), hashtags: normalizeHashtags(parsed.hashtags ?? ""), prompt, generationMode: "gemini" as const, generationDetail: `Generated by ${env.GEMINI_MODEL ?? "gemini-2.5-flash"}.` };
+  } catch {
+    return fallbackDraft(input.topic, input.audience, settings, prompt);
+  }
+}
+
+function renderFlash(path: string, message: string): string {
+  const url = new URL(path, "https://threads-autoposter.invalid");
+  url.searchParams.set("flash", message);
+  return `${url.pathname}${url.search}`;
+}
+
+export class WorkerApp {
+  private readonly drafts;
+  private readonly schedules;
+  private readonly settings;
+  private readonly jobs;
+  private readonly threads;
+
+  constructor(private readonly env: Env) {
+    this.drafts = new D1DraftRepository(env.DB);
+    this.schedules = new D1ScheduleRepository(env.DB);
+    this.settings = new D1SettingsRepository(env.DB, env.DRY_RUN_MODE !== "false");
+    this.jobs = new D1PublishJobRepository(env.DB);
+    this.threads = new WorkerThreadsClient(env);
+  }
+
+  private async enqueueJob(draft: Draft, mode: "manual" | "scheduled", scheduleId?: string | null, scheduledFor?: string | null): Promise<string> {
+    const segments = splitThreadSegments(draft.body, ""); // tag now rides on topic_tag, not the text
+    const id = crypto.randomUUID();
+    await this.jobs.createJob({ id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments), mode, scheduledFor });
+    await this.env.PUBLISH_QUEUE.send({ jobId: id });
+    return id;
+  }
+
+  async enqueueDueSchedules(nowIso: string): Promise<number> {
+    const due = await this.schedules.getDueSchedules(nowIso);
+    let count = 0;
+    for (const schedule of due) {
+      const draft = await this.drafts.getDraft(schedule.draftId);
+      if (draft?.body.trim()) {
+        await this.enqueueJob(draft, "scheduled", schedule.id, schedule.nextRunAt);
+        count += 1;
+      }
+      await this.schedules.markEnqueued(schedule, nowIso);
+    }
+    return count;
+  }
+
+  async processJob(jobId: string): Promise<void> {
+    const job = await this.jobs.getJob(jobId);
+    if (!job) return;
+    const now = new Date();
+    const claimed = await this.jobs.claimJob(job.id, now.toISOString(), new Date(now.getTime() - 10 * 60_000).toISOString());
+    if (!claimed) return;
+    const draft = await this.drafts.getDraft(job.draftId);
+    if (!draft) {
+      await this.jobs.markFailed(job.id, "Draft missing during publish", new Date().toISOString());
+      return;
+    }
+    try {
+      const settings = await this.settings.getSettings();
+      const connection = await this.settings.getThreadsConnection();
+      const schedule = job.scheduleId ? await this.schedules.getSchedule(job.scheduleId) : null;
+      const segments = JSON.parse(job.segmentsJson) as string[];
+      if (settings.dryRunMode || !connection?.accessToken) {
+        await this.jobs.markCompleted(job.id, "simulated", { providerPostId: `sim-${job.id.slice(0, 8)}`, publishedUrl: "", errorMessage: settings.dryRunMode ? "Dry-run mode is enabled. No live post was sent." : "Threads account is not connected yet.", finishedAt: new Date().toISOString() });
+      } else if (schedule && !schedule.autoPublish) {
+        await this.jobs.markCompleted(job.id, "simulated", { providerPostId: `hold-${job.id.slice(0, 8)}`, publishedUrl: "", errorMessage: "Schedule fired, but auto-publish is disabled for this schedule.", finishedAt: new Date().toISOString() });
+      } else {
+        const mediaUrl = this.mediaUrlForDraft(draft);
+        const result = await this.threads.publishThread(connection.accessToken, segments, mediaUrl, draft.hashtags);
+        await this.jobs.markCompleted(job.id, "published", { providerPostId: result.postId, publishedUrl: result.permalink, errorMessage: "", finishedAt: new Date().toISOString() });
+      }
+    } catch (error) {
+      await this.jobs.markFailed(job.id, error instanceof Error ? error.message : String(error), new Date().toISOString());
+    }
+  }
+
+
+  /**
+   * Resolve the promo clip for a campaign draft. Drafts are tagged
+   * orbit-handoff:<app> (English) or orbit-handoff-yue:<app> (HK Cantonese); clips are
+   * published at MEDIA_BASE_URL under matching names. Anything else publishes as text.
+   */
+  private mediaUrlForDraft(draft: { generationDetail?: string }): string | undefined {
+    const base = this.env.MEDIA_BASE_URL;
+    if (!base) return undefined;
+    const match = /^orbit-handoff(-yue)?:(.+)$/.exec(draft.generationDetail ?? "");
+    if (!match) return undefined;
+    const [, isYue, app] = match;
+    // glowup is a rendered promo card with no Cantonese variant.
+    if (isYue && app === "glowup") return undefined;
+    return isYue ? `${base}/yue/${app}.mp4` : `${base}/${app}.mp4`;
+  }
+
+  async queue(batch: MessageBatch<{ jobId: string }>): Promise<void> {
+    for (const message of batch.messages) {
+      await this.processJob(message.body.jobId);
+      message.ack();
+    }
+  }
+
+  /**
+   * Keep the Threads connection alive without human involvement.
+   * Long-lived tokens last 60 days and can be refreshed once they are 24h old, so
+   * renewing inside the final stretch turns a 60-day credential into a standing one.
+   * A token already past expiry cannot be refreshed — that needs a fresh authorization.
+   */
+  private async maintainThreadsToken(): Promise<void> {
+    try {
+      const connection = await this.settings.getThreadsConnection();
+      if (!connection?.accessToken || !connection.tokenExpiresAt) return;
+      const msLeft = Date.parse(connection.tokenExpiresAt) - Date.now();
+      if (Number.isNaN(msLeft)) return;
+      if (msLeft > RENEW_WINDOW_MS || msLeft <= 0) return;
+      const renewed = await this.threads.refreshLongLivedToken(connection.accessToken);
+      const expiresAt = renewed.expires_in > 0 ? new Date(Date.now() + renewed.expires_in * 1000).toISOString() : null;
+      await this.settings.saveThreadsConnection({
+        accountId: connection.accountId,
+        accountName: connection.accountName,
+        accessToken: renewed.access_token,
+        tokenExpiresAt: expiresAt,
+        scopes: connection.scopes,
+        metadata: connection.metadataJson ? JSON.parse(connection.metadataJson) : {}
+      });
+    } catch {
+      // Never let renewal failure block the cron. The next tick retries, and there is
+      // a multi-day runway before the token actually lapses.
+    }
+  }
+
+  /**
+   * Routine (not autonomous) monitoring: once a day, snapshot quirky.gg's real
+   * game x region play data as a signal to check before planning new posts.
+   * Filters to pairs clearing the endpoint's own minPlays threshold — opens
+   * with zero plays are crawler noise, not weak positive signal. Never reads
+   * from this table to alter scheduling; it exists to be looked at, not acted
+   * on automatically. `sampled` is stored per-row so a reader can tell whether
+   * the endpoint considered its own top-N ordering trustworthy at that time.
+   */
+  private async checkGeoSignals(): Promise<void> {
+    try {
+      if (!this.env.STATS_KEY) return;
+      const last = await this.env.DB.prepare(
+        "SELECT checked_at FROM geo_signals ORDER BY checked_at DESC LIMIT 1"
+      ).first<{ checked_at: string }>();
+      if (last && Date.now() - Date.parse(last.checked_at) < 24 * 60 * 60 * 1000) return;
+
+      const response = await fetch(
+        `https://quirky.gg/api/geo-top?key=${encodeURIComponent(this.env.STATS_KEY)}&n=10`
+      );
+      if (!response.ok) return;
+      // Cast rather than response.json<T>(): that generic is a Workers runtime
+      // extension, and worker/tsconfig.json declares lib DOM, whose json() takes
+      // no type argument. Casting keeps the type without adding workers-types.
+      const data = (await response.json()) as {
+        ok: boolean; sampled: boolean; minPlays: number; generated: string;
+        pairs: Array<{ game: string; region: string; opens: number; plays: number; score: number }>;
+      };
+      if (!data.ok) return;
+
+      const checkedAt = new Date().toISOString();
+      const real = data.pairs.filter((pair) => pair.plays >= data.minPlays);
+      for (const pair of real) {
+        await this.env.DB.prepare(
+          `INSERT INTO geo_signals (checked_at, source_generated_at, sampled, game, region, opens, plays, score)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+        ).bind(checkedAt, data.generated, data.sampled ? 1 : 0, pair.game, pair.region, pair.opens, pair.plays, pair.score).run();
+      }
+    } catch {
+      // Best-effort. A missed day just means the next cron tick tries again.
+    }
+  }
+
+  async scheduled(nowIso: string): Promise<void> {
+    await this.maintainThreadsToken();
+    await this.enqueueDueSchedules(nowIso);
+    await this.checkGeoSignals();
+    // Traffic polling is last and self-isolating. A poller fault must never
+    // delay or skip the publish path above it.
+    try {
+      await pollAllTrafficSources({ repo: new TrafficRepository(this.env.DB), env: this.env });
+    } catch (error) {
+      console.error("traffic poll failed", error);
+    }
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    if (path.startsWith("/static/")) {
+      const assetUrl = new URL(request.url);
+      assetUrl.pathname = path.slice("/static".length) || "/";
+      return this.env.ASSETS.fetch(new Request(assetUrl, request));
+    }
+    if (path === "/healthz") return Response.json({ ok: true, app: this.env.APP_NAME, now: new Date().toISOString() });
+
+    // Short-link redirect. Placed before every authenticated route because it is
+    // public by design: the code is the only credential a reader ever has.
+    const shortCode = path.match(/^\/r\/(mkt_[a-z0-9]+)$/);
+    if (request.method === "GET" && shortCode) {
+      return handleShortLinkRedirect(shortCode[1], request, new LinkRepository(this.env.DB));
+    }
+
+    if (path === "/api/schedule-feed") {
+      // Read-only feed for quirky.gg/stats. Gated by STATS_KEY so post text and the
+      // posting plan are not exposed to anyone who finds the URL. Locked by default —
+      // if the secret is unset, every request is refused rather than silently open.
+      const key = this.env.STATS_KEY;
+      if (!key || url.searchParams.get("key") !== key) {
+        return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+      }
+
+      const pacific = (iso: string) =>
+        new Intl.DateTimeFormat("en-US", {
+          timeZone: "America/Vancouver", weekday: "short", month: "short", day: "numeric",
+          hour: "numeric", minute: "2-digit", hour12: true, timeZoneName: "short"
+        }).format(new Date(iso));
+
+      const firstLine = (body: string) => body.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+      const statusOf = (jobStatus: string | null, isActive: number) => {
+        if (jobStatus === "published") return "posted";
+        if (jobStatus === "simulated") return "held";
+        if (jobStatus === "failed") return "failed";
+        if (jobStatus === "queued" || jobStatus === "publishing") return "processing";
+        return isActive ? "pending" : "paused";
+      };
+
+      const scheduled = await this.env.DB.prepare(
+        `SELECT s.id AS sid, s.label, s.next_run_at AS at, s.is_active AS active,
+                d.title, d.body,
+                (SELECT pj.status FROM publish_jobs pj WHERE pj.schedule_id = s.id
+                   ORDER BY pj.created_at DESC LIMIT 1) AS job_status,
+                (SELECT pj.published_url FROM publish_jobs pj WHERE pj.schedule_id = s.id
+                   ORDER BY pj.created_at DESC LIMIT 1) AS published_url,
+                (SELECT pj.provider_post_id FROM publish_jobs pj WHERE pj.schedule_id = s.id
+                   ORDER BY pj.created_at DESC LIMIT 1) AS provider_post_id
+         FROM schedules s JOIN drafts d ON d.id = s.draft_id
+         WHERE d.generation_detail LIKE 'orbit-handoff%'`
+      ).all<{ sid: string; label: string; at: string; active: number; title: string; body: string; job_status: string | null; published_url: string | null; provider_post_id: string | null }>();
+
+      const manual = await this.env.DB.prepare(
+        `SELECT pj.id AS sid, d.title AS label, pj.finished_at AS at, 0 AS active,
+                d.title, d.body, pj.status AS job_status, pj.published_url, pj.provider_post_id
+         FROM publish_jobs pj JOIN drafts d ON d.id = pj.draft_id
+         WHERE pj.schedule_id IS NULL AND pj.status = 'published'
+           AND d.generation_detail LIKE 'orbit-handoff%'`
+      ).all<{ sid: string; label: string; at: string; active: number; title: string; body: string; job_status: string | null; published_url: string | null; provider_post_id: string | null }>();
+
+      const rawItems = [...scheduled.results, ...manual.results]
+        .filter((r) => r.at)
+        .map((r) => ({
+          at: r.at,
+          atPacific: pacific(r.at),
+          title: r.title,
+          excerpt: firstLine(r.body),
+          status: statusOf(r.job_status, r.active),
+          publishedUrl: r.published_url || undefined,
+          providerPostId: r.provider_post_id || undefined
+        }))
+        .sort((a, b) => a.at.localeCompare(b.at));
+
+      // A post shown as "posted" may since have been deleted by hand in the Threads app —
+      // this system has no other way to learn that. Check live rather than trust the
+      // stored status; Meta returns THApiException code 100 / subcode 33 for a gone post.
+      // Checked per request rather than cached: at current volume (~1 post/day) this is a
+      // handful of calls, not a rate-limit concern.
+      const connection = await this.settings.getThreadsConnection();
+      const items = await Promise.all(
+        rawItems.map(async (item) => {
+          if (item.status !== "posted" || !item.providerPostId || !connection?.accessToken) return item;
+          try {
+            const check = await fetch(
+              `${this.env.THREADS_API_BASE_URL}/${item.providerPostId}?fields=id&access_token=${connection.accessToken}`
+            );
+            if (!check.ok) {
+              const body = (await check.json()) as { error?: { code?: number; error_subcode?: number } };
+              if (body.error?.code === 100 && body.error?.error_subcode === 33) {
+                // Drop the link along with the status — a "removed" post's URL now
+                // resolves to nothing on Threads, so keeping it would hand the reader
+                // a dead link disguised as a working one.
+                return { ...item, status: "removed", publishedUrl: undefined };
+              }
+            }
+          } catch {
+            // Network hiccup during the check — leave the stored status as-is rather
+            // than falsely mark a live post removed.
+          }
+          return item;
+        })
+      );
+
+      return Response.json({ ok: true, items });
+    }
+
+    if (path === "/api/geo-signals") {
+      // Read-only view of the daily geo-signal snapshots checkGeoSignals() writes.
+      // Same gate as schedule-feed. This is the only consumer-facing surface for
+      // that data — nothing in this app reads it back to alter scheduling.
+      const key = this.env.STATS_KEY;
+      if (!key || url.searchParams.get("key") !== key) {
+        return Response.json({ ok: false, error: "unauthorized" }, { status: 401 });
+      }
+      const rows = await this.env.DB.prepare(
+        "SELECT checked_at, sampled, game, region, opens, plays, score FROM geo_signals ORDER BY checked_at DESC, score DESC LIMIT 200"
+      ).all();
+      return Response.json({ ok: true, rows: rows.results });
+    }
+
+
+    const drafts = this.drafts;
+    const schedules = this.schedules;
+    const settings = this.settings;
+    const jobs = this.jobs;
+    const appName = this.env.APP_NAME;
+
+    if (request.method === "GET" && path === "/") {
+      const traffic = new TrafficRepository(this.env.DB);
+      const linkRepo = new LinkRepository(this.env.DB);
+      const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+
+      const products = await traffic.listProducts();
+      const sources = await traffic.listActiveSources();
+
+      let pageviews7d: number | null = null;
+      for (const product of products) {
+        for (const point of await traffic.listDaily(product.id, since)) {
+          if (point.metric === "pageviews") pageviews7d = (pageviews7d ?? 0) + point.value;
+        }
+      }
+
+      const clicks = await linkRepo.clicksByCode(since);
+      const freshest = sources
+        .map((source) => (source.lastPolledAt ? Date.now() - Date.parse(source.lastPolledAt) : null))
+        .filter((ms): ms is number => ms !== null)
+        .sort((a, b) => a - b)[0];
+
+      return html(renderDashboardPage({
+        appName,
+        drafts: await drafts.listDrafts(),
+        schedules: await schedules.listSchedules(),
+        jobs: await jobs.listRecentJobs(6),
+        dryRunMode: (await settings.getSettings()).dryRunMode,
+        isConnected: Boolean((await settings.getThreadsConnection())?.accessToken),
+        traffic: {
+          products: products.length,
+          pageviews7d,
+          clicks7d: Object.values(clicks).reduce((sum, n) => sum + n, 0),
+          stalestSourceHours: freshest === undefined ? null : Math.floor(freshest / 3600000),
+          failingSources: sources.filter((source) => source.lastError).length
+        }
+      }));
+    }
+    if (request.method === "GET" && path === "/traffic") {
+      const traffic = new TrafficRepository(this.env.DB);
+      const days = 30;
+      const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+      const [allSources, allProducts] = await Promise.all([traffic.listActiveSources(), traffic.listProducts()]);
+
+      // Per-product work is independent, and within a product each metric's series is
+      // an independent D1 round trip: run both fan-outs concurrently instead of awaiting
+      // one at a time. Promise.all preserves array order, so products stay in
+      // listProducts order and each series lands under its own metric key regardless of
+      // which round trip finishes first.
+      const products = await Promise.all(
+        allProducts.map(async (product) => {
+          const metrics = [...new Set((await traffic.listDaily(product.id, since)).map((p) => p.metric))];
+          const series: Record<string, Array<{ date: string; value: number | null }>> = {};
+          await Promise.all(
+            metrics.map(async (metric) => {
+              series[metric] = await traffic.seriesFor(product.id, metric, since);
+            })
+          );
+          return { product, series, sources: allSources.filter((s) => s.productId === product.id) };
+        })
+      );
+
+      return html(renderTrafficPage({ appName, products, days, flash: url.searchParams.get("flash") ?? undefined }));
+    }
+
+    if (request.method === "GET" && path === "/products") {
+      return html(renderProductsPage({
+        appName,
+        products: await new TrafficRepository(this.env.DB).listProducts(),
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
+    }
+
+    if (request.method === "POST" && path === "/products") {
+      const input = await form(request);
+      const slug = (input.get("slug") ?? "").trim();
+      if (!/^[a-z0-9-]+$/.test(slug)) {
+        return redirect(`/products?flash=${encodeURIComponent("Slug must be lowercase letters, digits, or hyphens.")}`);
+      }
+
+      // <input type="url"> is client-side only and trivially bypassed. Validate
+      // the same way LinkRepository.createLink does, so a bad url is caught
+      // here rather than becoming a live link later.
+      const rawUrl = (input.get("url") ?? "").trim();
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawUrl);
+      } catch {
+        return redirect(`/products?flash=${encodeURIComponent(`url is not a valid URL: ${rawUrl}`)}`);
+      }
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        return redirect(`/products?flash=${encodeURIComponent(`url must be http or https, got ${parsedUrl.protocol}`)}`);
+      }
+
+      const now = new Date().toISOString();
+      try {
+        await this.env.DB.prepare(
+          `INSERT INTO products (id, slug, name, url, status, positioning, icp, locales, asset_path, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'active', ?, '', ?, '', ?, ?)`
+        ).bind(
+          crypto.randomUUID(), slug, input.get("name") || slug, rawUrl,
+          input.get("positioning") ?? "", input.get("locales") ?? "", now, now
+        ).run();
+      } catch (error) {
+        const message = String((error as Error)?.message ?? error);
+        const friendly = /UNIQUE constraint failed/i.test(message)
+          ? `Slug "${slug}" is already in use.`
+          : `Could not add product: ${message}`;
+        return redirect(`/products?flash=${encodeURIComponent(friendly)}`);
+      }
+      return redirect("/products?flash=Product%20added.");
+    }
+
+    if (request.method === "GET" && path === "/links") {
+      const linkRepo = new LinkRepository(this.env.DB);
+      return html(renderLinksPage({
+        appName,
+        links: await linkRepo.listLinks(),
+        products: await new TrafficRepository(this.env.DB).listProducts(),
+        appUrl: this.env.APP_URL,
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
+    }
+
+    if (request.method === "POST" && path === "/links") {
+      const input = await form(request);
+      // createLink already validates destinationUrl and throws. Catch here
+      // rather than letting a bad value become an unhandled 500.
+      try {
+        const link = await new LinkRepository(this.env.DB).createLink({
+          productId: input.get("productId") ?? "",
+          destinationUrl: input.get("destinationUrl") ?? "",
+          contentRef: input.get("contentRef") ?? "",
+          utmSource: input.get("utmSource") ?? "",
+          utmMedium: input.get("utmMedium") ?? "",
+          utmCampaign: input.get("utmCampaign") ?? ""
+        });
+        return redirect(`/links?flash=${encodeURIComponent(`Created ${link.code}`)}`);
+      } catch (error) {
+        return redirect(`/links?flash=${encodeURIComponent(error instanceof Error ? error.message : String(error))}`);
+      }
+    }
+
+    if (request.method === "GET" && path === "/drafts") {
+      const current = await settings.getSettings();
+      const selected = url.searchParams.get("draftId");
+      return html(renderDraftsPage({ appName, drafts: await drafts.listDrafts(), selectedDraft: selected ? await drafts.getDraft(selected) : null, settings: current, flash: url.searchParams.get("flash") ?? undefined }));
+    }
+    if (request.method === "GET" && path === "/schedules") return html(renderSchedulesPage({ appName, drafts: await drafts.listDrafts(), schedules: await schedules.listSchedules(), defaultTimeZone: this.env.DEFAULT_TIME_ZONE, flash: url.searchParams.get("flash") ?? undefined }));
+    if (request.method === "GET" && path === "/history") return html(renderHistoryPage({ appName, jobs: await jobs.listRecentJobs(50), flash: url.searchParams.get("flash") ?? undefined }));
+    if (request.method === "GET" && path === "/settings") {
+      const connection = await settings.getThreadsConnection();
+      return html(renderSettingsPage({ appName, settings: await settings.getSettings(), connectionLabel: connection?.accountName || connection?.accountId || "Not connected", hasThreadsEnv: Boolean(this.env.THREADS_APP_ID && this.env.THREADS_APP_SECRET && this.env.THREADS_REDIRECT_URI), hasGeminiEnv: Boolean(this.env.GEMINI_API_KEY), flash: url.searchParams.get("flash") ?? undefined }));
+    }
+
+    if (request.method === "POST" && path === "/drafts/save") {
+      const input = await form(request);
+      const draft = await drafts.saveDraft({ id: input.get("id") || undefined, title: input.get("title") ?? "", prompt: input.get("prompt") ?? "", body: input.get("body") ?? "", hashtags: input.get("hashtags") ?? "", sourceUrl: input.get("sourceUrl") ?? "", audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "", status: (input.get("body") ?? "").trim() ? "ready" : "draft" });
+      return redirect(`/drafts?draftId=${encodeURIComponent(draft.id)}&flash=Draft%20saved.`);
+    }
+    if (request.method === "POST" && path === "/drafts/generate") {
+      const input = await form(request);
+      const jsonInput = input.get("inputJson")?.trim();
+      const parsed = jsonInput
+        ? JSON.parse(jsonInput) as { topic?: string; sourceUrl?: string; audience?: string; tone?: string; notes?: string }
+        : { topic: input.get("topic") ?? "", sourceUrl: input.get("sourceUrl") ?? "", audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "" };
+      const result = await generateDraft({ topic: parsed.topic ?? "", sourceUrl: parsed.sourceUrl ?? "", audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "" }, await settings.getSettings(), this.env);
+      const draft = await drafts.saveDraft({ title: result.title, prompt: result.prompt, body: result.body, hashtags: result.hashtags, sourceUrl: parsed.sourceUrl ?? "", audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "", status: "ready", generationMode: result.generationMode, generationDetail: result.generationDetail });
+      return redirect(`/drafts?draftId=${encodeURIComponent(draft.id)}&flash=Draft%20generated.`);
+    }
+    const draftDelete = path.match(/^\/drafts\/([^/]+)\/delete$/);
+    if (request.method === "POST" && draftDelete) { await drafts.deleteDraft(draftDelete[1]); return redirect("/drafts?flash=Draft%20deleted."); }
+    const publishNow = path.match(/^\/drafts\/([^/]+)\/publish-now$/);
+    if (request.method === "POST" && publishNow) {
+      const draft = await drafts.getDraft(publishNow[1]);
+      if (!draft || !draft.body.trim()) return redirect(renderFlash(`/drafts?draftId=${publishNow[1]}`, "Draft body is empty."));
+      await this.enqueueJob(draft, "manual");
+      return redirect("/history?flash=Publish%20job%20queued.");
+    }
+    if (request.method === "POST" && path === "/schedules") {
+      const input = await form(request);
+      await schedules.createSchedule({ draftId: input.get("draftId") ?? "", label: input.get("label") ?? "", scheduleType: (input.get("scheduleType") ?? "once") as Schedule["scheduleType"], runAt: input.get("runAt") ? new Date(input.get("runAt") as string).toISOString() : null, weekdays: input.get("weekdays") ?? "", timeOfDay: input.get("timeOfDay") ?? "", timeZone: input.get("timeZone") || this.env.DEFAULT_TIME_ZONE, autoPublish: input.has("autoPublish") });
+      return redirect("/schedules?flash=Schedule%20created.");
+    }
+    const scheduleDelete = path.match(/^\/schedules\/([^/]+)\/delete$/);
+    if (request.method === "POST" && scheduleDelete) { await schedules.deleteSchedule(scheduleDelete[1]); return redirect("/schedules?flash=Schedule%20deleted."); }
+    if (request.method === "POST" && path === "/settings") { await settings.saveSettings(appSettingsFromForm(await form(request))); return redirect("/settings?flash=Settings%20saved."); }
+
+    if (request.method === "GET" && path === "/auth/threads/start") {
+      try {
+        const state = crypto.randomUUID();
+        const response = redirect(this.threads.buildAuthUrl(state));
+        response.headers.set("set-cookie", `${cookieName}=${encodeURIComponent(state)}; Max-Age=600; Path=/; HttpOnly; SameSite=Lax${this.env.APP_URL.startsWith("https://") ? "; Secure" : ""}`);
+        return response;
+      } catch (error) {
+        return redirect(`/settings?flash=${encodeURIComponent(`Cannot start Threads auth: ${error instanceof Error ? error.message : String(error)}`)}`);
+      }
+    }
+    if (request.method === "GET" && path === "/auth/threads/callback") {
+      const code = url.searchParams.get("code") ?? "";
+      const state = url.searchParams.get("state") ?? "";
+      try {
+        if (!code) throw new Error("Missing code");
+        if (!state || state !== getCookie(request, cookieName)) throw new Error("Invalid OAuth state");
+        const shortLived = await this.threads.exchangeCode(code);
+        // Short-lived tokens die after an hour. Trade up immediately so the connection survives.
+        const longLived = await this.threads.exchangeForLongLivedToken(shortLived.access_token);
+        const expiresAt = longLived.expires_in > 0 ? new Date(Date.now() + longLived.expires_in * 1000).toISOString() : null;
+        const profile = await this.threads.getProfile(longLived.access_token);
+        await settings.saveThreadsConnection({ accountId: profile.id, accountName: profile.username || profile.name || profile.id, accessToken: longLived.access_token, tokenExpiresAt: expiresAt, scopes: this.env.THREADS_SCOPES, metadata: profile });
+        const response = redirect("/settings?flash=Threads%20account%20connected.");
+        response.headers.set("set-cookie", `${cookieName}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax`);
+        return response;
+      } catch (error) {
+        return redirect(`/settings?flash=${encodeURIComponent(`Threads auth failed: ${error instanceof Error ? error.message : String(error)}`)}`);
+      }
+    }
+    if ((path === "/auth/threads/uninstall" || path === "/auth/threads/delete") && (request.method === "GET" || request.method === "POST")) { await settings.clearThreadsConnection(); return Response.json({ ok: true, message: `Threads ${path.endsWith("uninstall") ? "uninstall" : "delete"} callback received.` }); }
+    return new Response("Not found", { status: 404 });
+  }
+}

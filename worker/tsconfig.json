@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "lib": ["ES2022", "DOM"],
+    "skipLibCheck": true
+  },
+  "include": ["./**/*.ts", "../src/lib/text.ts", "../src/lib/time.ts", "../src/types/domain.ts", "../src/views/render.ts", "../src/ports/async-publishing.ts", "../src/views/traffic.ts"]
+}

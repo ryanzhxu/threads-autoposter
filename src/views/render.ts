@@ -1,16 +1,31 @@
-import { env } from "../config/env.js";
 import { formatDateTime } from "../lib/time.js";
 import { splitThreadSegments } from "../lib/text.js";
-import type { AppSettings, Draft, PublishJob } from "../types/domain.js";
-import type { ScheduleWithDraft } from "../services/schedule-service.js";
+import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
 
-function escapeHtml(input: string): string {
+const DEFAULT_APP_NAME = "Flywheel";
+
+export function escapeHtml(input: string): string {
   return input
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
+}
+
+// escapeHtml makes a string safe as TEXT. A URL in an href needs more: a
+// javascript: or data: URI contains none of the characters escapeHtml
+// replaces, so it would render as a live link.
+export function safeHref(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return escapeHtml(parsed.toString());
+    }
+  } catch {
+    // fall through
+  }
+  return "#";
 }
 
 function statusPill(status: string): string {
@@ -36,6 +51,9 @@ function generationPill(mode: Draft["generationMode"]): string {
 function nav(active: string): string {
   const items = [
     ["/", "Overview"],
+    ["/traffic", "Traffic"],
+    ["/products", "Products"],
+    ["/links", "Links"],
     ["/drafts", "Drafts"],
     ["/schedules", "Schedules"],
     ["/history", "History"],
@@ -51,21 +69,21 @@ function nav(active: string): string {
   `;
 }
 
-export function renderPage(input: { title: string; body: string; active: string; flash?: string }): string {
+export function renderPage(input: { title: string; body: string; active: string; flash?: string; appName?: string }): string {
+  const appName = input.appName ?? DEFAULT_APP_NAME;
   return `<!DOCTYPE html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${escapeHtml(input.title)} • ${escapeHtml(env.APP_NAME)}</title>
+        <title>${escapeHtml(input.title)} • ${escapeHtml(appName)}</title>
         <link rel="stylesheet" href="/static/styles/app.css" />
       </head>
       <body>
         <main class="shell">
           <section class="hero">
-            <p class="pill warn">Gemini edition • Threads-first scheduling</p>
-            <h1>${escapeHtml(env.APP_NAME)}</h1>
-            <p>Draft smarter posts, split them into Threads-friendly segments, and exercise the full queue before wiring live credentials.</p>
+            <h1>${escapeHtml(appName)}</h1>
+            <p>Watch traffic across the app portfolio, prepare promotion, and measure what worked.</p>
           </section>
           ${nav(input.active)}
           ${input.flash ? `<div class="flash">${escapeHtml(input.flash)}</div>` : ""}
@@ -76,12 +94,28 @@ export function renderPage(input: { title: string; body: string; active: string;
     </html>`;
 }
 
+export interface TrafficSummary {
+  products: number;
+  pageviews7d: number | null;
+  clicks7d: number;
+  stalestSourceHours: number | null;
+  failingSources: number;
+}
+
+// A null total means no data was collected, which is not the same as zero
+// traffic. Rendering it as 0 would make a broken poller look like a dead week.
+function statValue(value: number | null): string {
+  return value === null ? "No data" : value.toLocaleString("en-US");
+}
+
 export function renderDashboardPage(input: {
   drafts: Draft[];
   schedules: ScheduleWithDraft[];
   jobs: PublishJob[];
   dryRunMode: boolean;
   isConnected: boolean;
+  traffic: TrafficSummary;
+  appName?: string;
 }): string {
   const latestDrafts = input.drafts.slice(0, 5);
   const latestJobs = input.jobs.slice(0, 5);
@@ -89,11 +123,32 @@ export function renderDashboardPage(input: {
   return renderPage({
     title: "Overview",
     active: "/",
+    appName: input.appName,
     body: `
       <section class="grid three">
+        <article class="card">
+          <h2>Pageviews, 7 days</h2>
+          <p class="stat">${statValue(input.traffic.pageviews7d)}</p>
+          <p class="muted">Across ${input.traffic.products} product${input.traffic.products === 1 ? "" : "s"}. <a href="/traffic">See the breakdown</a>.</p>
+        </article>
+        <article class="card">
+          <h2>Link clicks, 7 days</h2>
+          <p class="stat">${input.traffic.clicks7d.toLocaleString("en-US")}</p>
+          <p class="muted">${input.traffic.stalestSourceHours === null ? "No source has reported yet." : `Freshest data is ${input.traffic.stalestSourceHours}h old.`}</p>
+        </article>
+        <article class="card">
+          <h2>Publish mode</h2>
+          <p class="stat">${input.dryRunMode ? "Dry run" : "Live"}</p>
+          <p class="muted">${input.isConnected ? "Threads account connected." : "Threads account not connected yet."}</p>
+          ${input.traffic.failingSources > 0
+            ? `<p class="pill error">${input.traffic.failingSources} source${input.traffic.failingSources === 1 ? "" : "s"} failing</p>`
+            : ""}
+        </article>
+      </section>
+      <section class="grid three" style="margin-top: 18px;">
         <article class="card"><h2>Drafts</h2><p class="stat">${input.drafts.length}</p><p class="muted">Saved ideas and ready-to-post copy.</p></article>
         <article class="card"><h2>Active schedules</h2><p class="stat">${input.schedules.filter((schedule) => schedule.isActive).length}</p><p class="muted">Recurring jobs waiting for the worker.</p></article>
-        <article class="card"><h2>Publish mode</h2><p class="stat">${input.dryRunMode ? "Dry run" : "Live"}</p><p class="muted">${input.isConnected ? "Threads account connected." : "Threads account not connected yet."}</p></article>
+        <article class="card"><h2>Recent jobs</h2><p class="stat">${input.jobs.length}</p><p class="muted"><a href="/history">Open the history</a>.</p></article>
       </section>
       <section class="grid two" style="margin-top: 18px;">
         <article class="card">
@@ -144,6 +199,7 @@ export function renderDraftsPage(input: {
   selectedDraft: Draft | null;
   settings: AppSettings;
   flash?: string;
+  appName?: string;
 }): string {
   const draft = input.selectedDraft;
   const segmentPreview = draft ? splitThreadSegments(draft.body, draft.hashtags) : [];
@@ -151,6 +207,7 @@ export function renderDraftsPage(input: {
   return renderPage({
     title: "Drafts",
     active: "/drafts",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="grid two">
@@ -238,10 +295,12 @@ export function renderSchedulesPage(input: {
   schedules: ScheduleWithDraft[];
   defaultTimeZone: string;
   flash?: string;
+  appName?: string;
 }): string {
   return renderPage({
     title: "Schedules",
     active: "/schedules",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="grid two">
@@ -309,10 +368,11 @@ export function renderSchedulesPage(input: {
   });
 }
 
-export function renderHistoryPage(input: { jobs: PublishJob[]; flash?: string }): string {
+export function renderHistoryPage(input: { jobs: PublishJob[]; flash?: string; appName?: string }): string {
   return renderPage({
     title: "History",
     active: "/history",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="card">
@@ -350,10 +410,12 @@ export function renderSettingsPage(input: {
   hasThreadsEnv: boolean;
   hasGeminiEnv: boolean;
   flash?: string;
+  appName?: string;
 }): string {
   return renderPage({
     title: "Settings",
     active: "/settings",
+    appName: input.appName,
     flash: input.flash,
     body: `
       <section class="grid two">

@@ -1,90 +1,71 @@
 # AGENTS.md
 
 ## 1. Project Purpose
-Threads Autoposter is a server-rendered TypeScript app for drafting, scheduling, and publishing Threads posts.
-It supports Gemini-assisted draft generation, SQLite-backed persistence, recurring schedules, a background queue/worker, and a Meta Threads OAuth connection flow.
+Flywheel is a single Cloudflare Worker that runs a marketing system for a portfolio of apps: a server-rendered dashboard for drafting, scheduling, and publishing Threads posts, plus a traffic dashboard and tagged short links for attribution.
+It supports Gemini-assisted draft generation, D1-backed persistence, recurring schedules, a Cron-driven publish queue, dual-tier traffic ingest (Cloudflare Analytics and app-reported stats), and a Meta Threads OAuth connection flow.
 
 ## 2. Architecture Overview
-- Runtime: Node.js 22+ with ESM TypeScript.
-- Web app: Express server in `src/app.ts` and `src/routes/web.ts`.
-- Persistence: single-file SQLite via `node:sqlite` (`src/db/database.ts`, `src/db/schema.ts`).
-- Background processing: in-process `WorkerService` started from `src/index.ts`.
-- Rendering: server-side HTML generation in `src/views/render.ts` plus static CSS/JS in `src/public/`.
-- External integrations: Gemini API for draft generation and Threads API for auth/profile/publishing.
+- Runtime: the Cloudflare Workers runtime in production; local tooling (wrangler, tsc, vitest) requires Node.js 22+.
+- Worker entrypoint: `worker/index.ts` exports `fetch`/`scheduled`/`queue` handlers, all delegating to `WorkerApp` in `worker/app.ts`.
+- Persistence: Cloudflare D1, reached through repository adapters (`worker/repositories.ts`, `worker/traffic/repository.ts`, `worker/links.ts`). Schema lives in ordered SQL files under `migrations/`.
+- Background processing: a Cron trigger (`triggers.crons` in `wrangler.jsonc`, currently every minute) drives `scheduled()`, which enqueues due publish jobs and polls traffic sources; a Queue consumer (`queue()`) processes publish jobs.
+- Rendering: server-side HTML generation in `src/views/render.ts` (drafts/schedules/history/settings) and `src/views/traffic.ts` (traffic/products/links), plus static assets in `src/public/` served through the `ASSETS` binding.
+- External integrations: Gemini API for draft generation, the Threads API for OAuth/profile/publishing, and the Cloudflare GraphQL Analytics API plus per-app `/_marketing/stats` endpoints for traffic ingest.
 
 ## 3. Key Components
-- `src/index.ts`: initializes schema, starts HTTP server, starts worker, handles shutdown.
-- `src/config/env.ts`: validates env vars with `zod` and loads `.env`.
-- `src/services/draft-service.ts`: draft CRUD and normalization.
-- `src/services/settings-service.ts`: app settings plus Threads connection storage.
-- `src/services/schedule-service.ts`: schedule creation and next-run calculation.
-- `src/services/queue-service.ts`: enqueue/process publish jobs.
-- `src/services/worker-service.ts`: interval polling of due schedules and queued jobs.
-- `src/services/gemini-service.ts`: Gemini draft generation with deterministic fallback.
-- `src/services/threads-service.ts`: Threads OAuth, profile lookup, and publish flow.
+- `worker/index.ts`: Cloudflare entrypoint; constructs `WorkerApp` per invocation.
+- `worker/app.ts`: route dispatch for all page and form routes, Threads OAuth start/callback, draft generate/publish, `scheduled()` (enqueue + traffic poll), and `queue()` (publish job consumer).
+- `worker/repositories.ts`: D1 repository adapters for drafts, schedules, settings, connections, and publish jobs.
+- `worker/threads.ts`: Threads OAuth, profile lookup, and the container-then-publish flow.
+- `worker/links.ts`: short-link repository and redirect handler.
+- `worker/traffic/poll.ts`: orchestrates polling across active traffic sources; `cloudflare.ts` and `app-endpoint.ts` are the two tier fetchers; `metrics.ts` enforces metric ownership per tier; `repository.ts` is the D1 traffic repository.
+- `worker/types.ts`: `Env` interface and the D1/Queue/Assets binding shims.
+- `src/ports/async-publishing.ts`: repository and publisher port interfaces that the `worker/` adapters implement.
 - `src/lib/time.ts` and `src/lib/text.ts`: schedule math and Threads segment splitting.
+- `src/types/domain.ts`: shared domain types (`Draft`, `Schedule`, `AppSettings`, etc.).
 
 ## 4. Development Commands
 - `npm install`
-- `npm run dev` starts the app with `tsx watch src/index.ts`.
-- `npm run check` type-checks with `tsc --noEmit -p tsconfig.json`.
+- `npm run worker:dev` starts the Worker locally with `wrangler dev` (local D1/Queue emulation by default).
+- `npm run check` type-checks `src/**/*.ts` and `tests/**/*.ts` with `tsc --noEmit -p tsconfig.json`.
+- `npm run worker:check` type-checks the Worker (`worker/**/*.ts` plus the `src/` files it imports) with `tsc --noEmit -p worker/tsconfig.json`. Both `check` scripts must pass; each covers a different half of the repo.
 - `npm test` runs Vitest tests.
-- `npm run build` compiles TypeScript to `dist/`.
 
 ## 5. Deployment Commands
-- `npm run build && npm start`
-- `npm start` runs `node dist/src/index.js`.
-- Render blueprint is checked in as `render.yaml`.
-- Render runtime uses `HOST=0.0.0.0` and `PORT=10000`.
-- Free Render mode is configured, so there is no persistent disk.
-- Secrets are supplied as Render env vars, not committed to git.
+- `npm run worker:deploy` runs `wrangler deploy`, publishing `worker/index.ts` and the bindings declared in `wrangler.jsonc` (D1, publish Queue + DLQ, Cron trigger, static assets).
+- See [HANDOFF.md](HANDOFF.md) for the full operator runbook: applying pending D1 migrations, setting secrets, registering traffic sources, and verification steps.
 
 ## 6. Environment Variables
-- `NODE_ENV` (`development` | `test` | `production`), default `development`.
-- `PORT`, default `8080`.
-- `HOST`, default `127.0.0.1`.
-- `APP_NAME`, default `Threads Autoposter`.
-- `APP_URL`, default `http://127.0.0.1:8080`.
-- `SESSION_SECRET`, default `replace-me` and needs later hardening.
-- `DB_PATH`, default `./data/app.sqlite`.
-- `POLL_INTERVAL_MS`, default `20000`.
-- `DEFAULT_TIME_ZONE`, default `America/Vancouver`.
-- `GEMINI_API_KEY` needed later for live generation.
-- `GEMINI_MODEL`, default `gemini-2.5-flash`.
-- `GEMINI_API_BASE_URL`, default `https://generativelanguage.googleapis.com/v1beta`.
-- `THREADS_APP_ID`, `THREADS_APP_SECRET`, `THREADS_REDIRECT_URI` needed later for OAuth.
-- On Render, keep `APP_URL` and `THREADS_REDIRECT_URI` aligned to the public HTTPS service URL.
-- `THREADS_SCOPES`, default `threads_basic,threads_content_publish`.
-- `THREADS_API_BASE_URL`, default `https://graph.threads.net`.
-- `THREADS_AUTH_BASE_URL`, default `https://threads.net/oauth/authorize`.
+Non-secret configuration lives in `wrangler.jsonc` under `vars`: `APP_NAME`, `APP_URL`, `DEFAULT_TIME_ZONE`, `DRY_RUN_MODE`, `MEDIA_BASE_URL`, `THREADS_SCOPES`, `THREADS_API_BASE_URL`, `THREADS_AUTH_BASE_URL`, `GEMINI_MODEL`, `GEMINI_API_BASE_URL`.
+
+Secrets are set with `wrangler secret put` and are never committed. See `.env.example` for the full list and what each is for: `THREADS_APP_ID`, `THREADS_APP_SECRET`, `THREADS_REDIRECT_URI`, `GEMINI_API_KEY`, `STATS_KEY`, `CF_API_TOKEN`, and per-app-source tokens such as `QUIRKY_STATS_TOKEN` (the secret name for an `app_endpoint` traffic source is looked up dynamically from that source's `tokenVar` config, so its name is not fixed in `worker/types.ts`).
 
 ## 7. Coding Conventions
-- TypeScript strict mode, NodeNext module resolution, ESM imports with `.js` extensions.
-- Prefer small service classes over large controllers.
-- Keep business logic in services and helpers; routes should stay thin.
-- Use synchronous SQLite access through `DatabaseSync`.
-- Escape all HTML output in renderer helpers.
+- TypeScript strict mode, ESM imports with `.js` extensions (`worker/tsconfig.json` uses `Bundler` resolution; `tsconfig.json` uses `NodeNext`).
+- Keep business logic in repository adapters and `src/lib/` helpers; keep route handling in `worker/app.ts` declarative where practical.
+- D1's binding API is asynchronous; all repository methods are async.
+- Escape all HTML output in renderer helpers (`escapeHtml` in `src/views/render.ts`).
 - Keep fallback behavior explicit when credentials are missing.
 
 ## 8. Testing Strategy
-- Current automated tests cover pure helpers in `tests/time.test.ts` and `tests/text.test.ts`.
-- `npm run check` is the fastest confidence check and passed in this workspace.
-- `npm test` is configured, but in this workspace Vitest was not available on the PATH, so the command needs the project dependencies installed or repaired first.
-- Needs verification: there are no integration or end-to-end tests checked in.
+- `tests/` covers pure helpers (`time.test.ts`, `text.test.ts`), D1 repository behavior (`traffic-repository.test.ts`, `links.test.ts`, `migrations.test.ts`), traffic polling and metric ownership (`traffic-poll.test.ts`, `traffic-pollers.test.ts`, `traffic-metrics.test.ts`), and view rendering (`views.test.ts`, `views-traffic.test.ts`).
+- `tests/helpers/d1.ts` provides an in-memory D1 test double used across the repository/migration tests.
+- `npm run check` and `npm run worker:check` are both required for full type coverage — see section 4.
+- `worker/app.ts` route handlers have no test harness; logic that needs unit coverage should be extracted into a testable module first, as `worker/links.ts` was for short-link redirects.
 
 ## 9. Important Implementation Details
 - Draft generation falls back to deterministic placeholder copy when Gemini is not configured.
-- Publishing defaults to dry-run mode and simulates output unless dry-run is disabled and a Threads connection exists.
+- Publishing defaults to dry-run mode (`DRY_RUN_MODE` var) and simulates output unless dry-run is disabled and a Threads connection exists.
 - Long posts are split into <=500 character segments before publish.
 - Schedules support `once`, `daily`, `weekdays`, and `weekly`.
-- The worker polls on `POLL_INTERVAL_MS`, enqueues due schedules, then processes queued publish jobs.
+- The Cron trigger fires every minute; `scheduled()` enqueues due schedules and processes due publish jobs. Traffic sources are polled independently, gated to at most once per hour per source by `shouldPollNow` in `worker/traffic/poll.ts`.
+- A traffic source's `last_polled_at` records the last poll that completed without error, not the last poll that returned data — a poll can succeed with zero points written.
 - Threads OAuth uses a cookie-based `state` check in `/auth/threads/callback`.
-- SQLite schema is created on startup; the DB file is created automatically at `DB_PATH`.
+- D1 schema changes are applied as migrations under `migrations/`, not created automatically at runtime — see HANDOFF.md for applying them to the remote database.
 
 ## 10. Known Limitations
-- Needs verification: the README references `.env.example`, but that file was not present in this repo snapshot.
-- Needs verification: local OAuth testing expects a host alias and HTTPS handling, but the repo does not include that proxy/cert setup.
 - Publishing and OAuth depend on live Meta/Threads credentials and API behavior.
-- The worker is in-process only; if the app stops, polling stops too.
-- Free Render web services spin down after inactivity and do not support persistent disks, so SQLite data is ephemeral.
-- Needs verification: no CI pipeline is included.
+- No CSRF token or authentication on any page route.
+- `geo_signals` still needs migrating into `traffic_daily` (tracked, not yet done).
+- Per-link attribution (`by_attribution` from `/_marketing/stats`) is parsed by the poller but not yet persisted; the `outcomes` table that receives it is a later deliverable.
+- See HANDOFF.md section 5 ("Known follow-ups") for the current, authoritative list of deployment-stage gaps.
