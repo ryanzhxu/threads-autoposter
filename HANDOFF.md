@@ -209,3 +209,4 @@ This is what closes the chain from a specific post to a specific signup.
   as-is and asserts so in a test; the migration is a follow-up.
 - The `app_endpoint` traffic source stays `is_active = 0` until `quirky.gg`
   ships the `/_marketing/stats` endpoint described in section 4.
+- Per-link attribution (`by_attribution` from `/_marketing/stats`) is parsed by the poller but not stored. The `outcomes` table that receives it is a phase 3 deliverable.

@@ -62,6 +62,11 @@ async function fetchForSource(
   const token = typeof raw === "string" ? raw : "";
   if (!token) throw new Error(`Secret ${tokenVar || "(unnamed)"} is not set on the Worker`);
 
+  // byAttribution is deliberately discarded here. It is parsed and tested in
+  // app-endpoint.ts because it is part of the /_marketing/stats contract, but
+  // phase 1 has no table to persist it: the `outcomes` table that receives
+  // per-link attribution is a phase 3 deliverable. This is the seam phase 3
+  // plugs into — do not "clean up" the parsing on the grounds that it is unused.
   const { points } = await fetchAppEndpointDaily({ statsUrl, token, since, fetchImpl: deps.fetchImpl });
   return points;
 }
