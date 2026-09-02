@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { D1DraftRepository } from "../worker/repositories.js";
 import { createTestD1, type TestD1 } from "./helpers/d1.js";
 import { applyAllMigrations } from "./helpers/migrations.js";
+import { WorkerApp } from "../worker/app.js";
+import { createTestWorker } from "./helpers/worker.js";
 
 let db: TestD1;
 let drafts: D1DraftRepository;
@@ -56,5 +58,26 @@ describe("draft approval", () => {
     expect(draft.productId).toBeNull();
     expect(draft.linkId).toBeNull();
     expect(draft.locale).toBe("");
+  });
+});
+
+describe("scheduled publishing respects approval", () => {
+  it("skips an unapproved draft, keeps going, and reports it as blocked", async () => {
+    const w = createTestWorker();
+    const now = "2026-09-02T12:00:00.000Z";
+    const past = "2026-09-02T11:00:00.000Z";
+
+    w.db.exec(`INSERT INTO drafts (id, title, body, created_at, updated_at) VALUES ('d_blocked','Blocked','no approval','t','t')`);
+    w.db.exec(`INSERT INTO drafts (id, title, body, approved_at, approved_by, created_at, updated_at) VALUES ('d_ok','Ok','approved body','${past}','ryan','t','t')`);
+    for (const [id, draftId] of [["s1", "d_blocked"], ["s2", "d_ok"]]) {
+      w.db.exec(`INSERT INTO schedules (id, draft_id, label, schedule_type, run_at, weekdays, time_of_day, time_zone, is_active, auto_publish, next_run_at, created_at, updated_at)
+                 VALUES ('${id}','${draftId}','l','once','${past}','','09:00','UTC',1,1,'${past}','t','t')`);
+    }
+
+    const result = await w.app.enqueueDueSchedules(now);
+
+    expect(result.enqueued).toBe(1);
+    expect(result.blocked).toEqual(["d_blocked"]);
+    expect(w.queueSends).toHaveLength(1);
   });
 });

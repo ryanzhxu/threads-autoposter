@@ -108,25 +108,37 @@ export class WorkerApp {
       // Ordering is forced: the DB trigger requires approval to still be set
       // when the row is inserted, so consumption can only happen after.
       // If it fails, undo the row rather than leave a job nothing will run.
-      await this.jobs.deleteJob(id).catch(() => {});
+      await this.jobs.deleteJob(id).catch((cleanupError) => {
+        console.error("failed to remove orphaned publish job", id, cleanupError);
+      });
       throw error;
     }
     await this.env.PUBLISH_QUEUE.send({ jobId: id });
     return id;
   }
 
-  async enqueueDueSchedules(nowIso: string): Promise<number> {
+  async enqueueDueSchedules(nowIso: string): Promise<{ enqueued: number; blocked: string[] }> {
     const due = await this.schedules.getDueSchedules(nowIso);
-    let count = 0;
+    let enqueued = 0;
+    const blocked: string[] = [];
+
     for (const schedule of due) {
       const draft = await this.drafts.getDraft(schedule.draftId);
       if (draft?.body.trim()) {
-        await this.enqueueJob(draft, "scheduled", schedule.id, schedule.nextRunAt);
-        count += 1;
+        try {
+          await this.enqueueJob(draft, "scheduled", schedule.id, schedule.nextRunAt);
+          enqueued += 1;
+        } catch (error) {
+          // One unapproved draft must not abandon the rest of the tick, and
+          // must not vanish. The home page surfaces `blocked` to the operator.
+          if (!(error instanceof ApprovalRequiredError)) throw error;
+          blocked.push(draft.id);
+        }
       }
       await this.schedules.markEnqueued(schedule, nowIso);
     }
-    return count;
+
+    return { enqueued, blocked };
   }
 
   async processJob(jobId: string): Promise<void> {
@@ -257,7 +269,10 @@ export class WorkerApp {
 
   async scheduled(nowIso: string): Promise<void> {
     await this.maintainThreadsToken();
-    await this.enqueueDueSchedules(nowIso);
+    const scheduleResult = await this.enqueueDueSchedules(nowIso);
+    if (scheduleResult.blocked.length > 0) {
+      console.warn("scheduled publish blocked, needs approval", scheduleResult.blocked);
+    }
     await this.checkGeoSignals();
     // Traffic polling is last and self-isolating. A poller fault must never
     // delay or skip the publish path above it.
