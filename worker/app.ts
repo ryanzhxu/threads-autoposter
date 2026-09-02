@@ -1,6 +1,6 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
 import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
-import { renderTrafficPage } from "../src/views/traffic.js";
+import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
 import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
 import { WorkerThreadsClient } from "./threads.js";
@@ -438,6 +438,77 @@ export class WorkerApp {
 
       return html(renderTrafficPage({ appName, products, days, flash: url.searchParams.get("flash") ?? undefined }));
     }
+
+    if (request.method === "GET" && path === "/products") {
+      return html(renderProductsPage({
+        appName,
+        products: await new TrafficRepository(this.env.DB).listProducts(),
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
+    }
+
+    if (request.method === "POST" && path === "/products") {
+      const input = await form(request);
+      const slug = (input.get("slug") ?? "").trim();
+      if (!/^[a-z0-9-]+$/.test(slug)) {
+        return redirect(`/products?flash=${encodeURIComponent("Slug must be lowercase letters, digits, or hyphens.")}`);
+      }
+
+      // <input type="url"> is client-side only and trivially bypassed. Validate
+      // the same way LinkRepository.createLink does, so a bad url is caught
+      // here rather than becoming a live link later.
+      const rawUrl = (input.get("url") ?? "").trim();
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawUrl);
+      } catch {
+        return redirect(`/products?flash=${encodeURIComponent(`url is not a valid URL: ${rawUrl}`)}`);
+      }
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        return redirect(`/products?flash=${encodeURIComponent(`url must be http or https, got ${parsedUrl.protocol}`)}`);
+      }
+
+      const now = new Date().toISOString();
+      await this.env.DB.prepare(
+        `INSERT INTO products (id, slug, name, url, status, positioning, icp, locales, asset_path, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'active', ?, '', ?, '', ?, ?)`
+      ).bind(
+        crypto.randomUUID(), slug, input.get("name") || slug, rawUrl,
+        input.get("positioning") ?? "", input.get("locales") ?? "", now, now
+      ).run();
+      return redirect("/products?flash=Product%20added.");
+    }
+
+    if (request.method === "GET" && path === "/links") {
+      const linkRepo = new LinkRepository(this.env.DB);
+      return html(renderLinksPage({
+        appName,
+        links: await linkRepo.listLinks(),
+        products: await new TrafficRepository(this.env.DB).listProducts(),
+        appUrl: this.env.APP_URL,
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
+    }
+
+    if (request.method === "POST" && path === "/links") {
+      const input = await form(request);
+      // createLink already validates destinationUrl and throws. Catch here
+      // rather than letting a bad value become an unhandled 500.
+      try {
+        const link = await new LinkRepository(this.env.DB).createLink({
+          productId: input.get("productId") ?? "",
+          destinationUrl: input.get("destinationUrl") ?? "",
+          contentRef: input.get("contentRef") ?? "",
+          utmSource: input.get("utmSource") ?? "",
+          utmMedium: input.get("utmMedium") ?? "",
+          utmCampaign: input.get("utmCampaign") ?? ""
+        });
+        return redirect(`/links?flash=${encodeURIComponent(`Created ${link.code}`)}`);
+      } catch (error) {
+        return redirect(`/links?flash=${encodeURIComponent(error instanceof Error ? error.message : String(error))}`);
+      }
+    }
+
     if (request.method === "GET" && path === "/drafts") {
       const current = await settings.getSettings();
       const selected = url.searchParams.get("draftId");

@@ -1,5 +1,6 @@
 import { escapeHtml, renderPage, safeHref } from "./render.js";
 import type { Product, TrafficSource } from "../../worker/traffic/repository.js";
+import type { Link } from "../../worker/links.js";
 
 export interface ProductTraffic {
   product: Product;
@@ -145,5 +146,101 @@ export function renderTrafficPage(input: TrafficPageInput): string {
     appName: input.appName,
     flash: input.flash,
     body: `<p class="muted">Last ${input.days} days. Cloudflare owns traffic metrics; app endpoints own product metrics. A day with no data is marked, never drawn as zero.</p>${body}`
+  });
+}
+
+export function renderProductsPage(input: {
+  products: Product[];
+  appName?: string;
+  flash?: string;
+}): string {
+  const rows = input.products
+    .map(
+      (product) => `<tr>
+        <td>${escapeHtml(product.name)}</td>
+        <td class="mono">${escapeHtml(product.slug)}</td>
+        <td><a href="${safeHref(product.url)}">${escapeHtml(product.url)}</a></td>
+        <td>${escapeHtml(product.status)}</td>
+        <td>${escapeHtml(product.locales)}</td>
+      </tr>`
+    )
+    .join("");
+
+  return renderPage({
+    title: "Products",
+    active: "/products",
+    appName: input.appName,
+    flash: input.flash,
+    body: `
+      <article class="card">
+        <h2>Registry</h2>
+        ${input.products.length === 0 ? `<p class="muted">No product is registered yet.</p>` : ""}
+        ${input.products.length === 0 ? "" : `<table class="table">
+          <thead><tr><th>Name</th><th>Slug</th><th>URL</th><th>Status</th><th>Locales</th></tr></thead>
+          <tbody>${rows}</tbody></table>`}
+      </article>
+      <article class="card" style="margin-top:18px;">
+        <h2>Add a product</h2>
+        <form method="post" action="/products">
+          <p><label>Name<br /><input name="name" required /></label></p>
+          <p><label>Slug<br /><input name="slug" required pattern="[a-z0-9-]+" /></label></p>
+          <p><label>URL<br /><input name="url" type="url" required /></label></p>
+          <p><label>Locales<br /><input name="locales" placeholder="en,yue" /></label></p>
+          <p><label>Positioning<br /><textarea name="positioning" rows="2"></textarea></label></p>
+          <div class="actions"><button class="button" type="submit">Add product</button></div>
+        </form>
+      </article>`
+  });
+}
+
+export function renderLinksPage(input: {
+  links: Array<Link & { clicks: number }>;
+  products: Product[];
+  appUrl: string;
+  appName?: string;
+  flash?: string;
+}): string {
+  const nameOf = new Map(input.products.map((product) => [product.id, product.name]));
+
+  const rows = input.links
+    .map((link) => {
+      const shortUrl = `${input.appUrl.replace(/\/$/, "")}/r/${link.code}`;
+      return `<tr>
+        <td class="mono">${escapeHtml(shortUrl)}</td>
+        <td>${escapeHtml(nameOf.get(link.productId) ?? link.productId)}</td>
+        <td><a href="${safeHref(link.destinationUrl)}">${escapeHtml(link.destinationUrl)}</a></td>
+        <td>${escapeHtml([link.utmSource, link.utmMedium, link.utmCampaign].filter(Boolean).join(" / "))}</td>
+        <td class="num">${link.clicks.toLocaleString("en-US")}</td>
+      </tr>`;
+    })
+    .join("");
+
+  return renderPage({
+    title: "Links",
+    active: "/links",
+    appName: input.appName,
+    flash: input.flash,
+    body: `
+      <article class="card">
+        <h2>Tagged short links</h2>
+        <p class="muted">Clicks are the one signal every channel gives, including the channels with no API.</p>
+        ${input.links.length === 0 ? `<p class="muted">No link has been created yet.</p>` : `<table class="table">
+          <thead><tr><th>Short URL</th><th>Product</th><th>Destination</th><th>UTM</th><th class="num">Clicks</th></tr></thead>
+          <tbody>${rows}</tbody></table>`}
+      </article>
+      <article class="card" style="margin-top:18px;">
+        <h2>Create a link</h2>
+        <form method="post" action="/links">
+          <p><label>Product<br /><select name="productId" required>
+            ${input.products.map((product) => `<option value="${escapeHtml(product.id)}">${escapeHtml(product.name)}</option>`).join("")}
+          </select></label></p>
+          <p><label>Destination URL<br /><input name="destinationUrl" type="url" required /></label></p>
+          <p><label>Content reference<br /><input name="contentRef" placeholder="draft:2e3908e3" /></label></p>
+          <p><label>utm_source<br /><input name="utmSource" placeholder="threads" /></label></p>
+          <p><label>utm_medium<br /><input name="utmMedium" placeholder="social" /></label></p>
+          <p><label>utm_campaign<br /><input name="utmCampaign" placeholder="orbit" /></label></p>
+          <div class="actions"><button class="button" type="submit">Create link</button></div>
+        </form>
+      </article>`
   });
 }

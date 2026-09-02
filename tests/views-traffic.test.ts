@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderTrafficPage, sparkline } from "../src/views/traffic.js";
+import { renderLinksPage, renderProductsPage, renderTrafficPage, sparkline } from "../src/views/traffic.js";
 import type { Product, TrafficSource } from "../worker/traffic/repository.js";
 
 const product: Product = {
@@ -123,5 +123,67 @@ describe("renderTrafficPage", () => {
   it("keeps a normal https url as itself in the href", () => {
     const html = renderTrafficPage(base);
     expect(html).toContain('href="https://quirky.gg/"');
+  });
+});
+
+describe("renderProductsPage", () => {
+  it("lists each product with its slug, url, and status", () => {
+    const html = renderProductsPage({ products: [product] });
+    expect(html).toContain("quirky");
+    expect(html).toContain("https://quirky.gg");
+    expect(html).toContain("active");
+  });
+
+  it("offers a form to add a product", () => {
+    const html = renderProductsPage({ products: [] });
+    expect(html).toContain('action="/products"');
+    expect(html).toContain('name="slug"');
+    expect(html).toContain('name="url"');
+  });
+
+  it("says so when the registry is empty", () => {
+    expect(renderProductsPage({ products: [] })).toMatch(/no product/i);
+  });
+
+  it("neutralizes a javascript: product url instead of making it a live link", () => {
+    const hostile = { ...product, url: "javascript:alert(1)" };
+    const html = renderProductsPage({ products: [hostile] });
+    expect(html).toContain('href="#"');
+    expect(html).not.toContain('href="javascript:');
+  });
+});
+
+describe("renderLinksPage", () => {
+  const link = {
+    id: "l1", code: "mkt_abc123", productId: "prod_quirky", contentRef: "draft:2e39",
+    destinationUrl: "https://quirky.gg/apps/cosmic", utmSource: "threads", utmMedium: "social",
+    utmCampaign: "orbit", utmContent: "", createdAt: "2026-08-31T00:00:00.000Z", clicks: 7
+  };
+
+  it("shows the full short URL a post would carry", () => {
+    const html = renderLinksPage({ links: [link], products: [product], appUrl: "https://flywheel.example" });
+    expect(html).toContain("https://flywheel.example/r/mkt_abc123");
+  });
+
+  it("shows the click count", () => {
+    const html = renderLinksPage({ links: [link], products: [product], appUrl: "https://flywheel.example" });
+    expect(html).toContain("7");
+  });
+
+  it("offers a create form scoped to the known products", () => {
+    const html = renderLinksPage({ links: [], products: [product], appUrl: "https://flywheel.example" });
+    expect(html).toContain('action="/links"');
+    expect(html).toContain('value="prod_quirky"');
+  });
+
+  it("says so when no link exists yet", () => {
+    expect(renderLinksPage({ links: [], products: [product], appUrl: "https://x" })).toMatch(/no link/i);
+  });
+
+  it("neutralizes a javascript: link destinationUrl instead of making it a live link", () => {
+    const hostile = { ...link, destinationUrl: "javascript:alert(1)" };
+    const html = renderLinksPage({ links: [hostile], products: [product], appUrl: "https://flywheel.example" });
+    expect(html).toContain('href="#"');
+    expect(html).not.toContain('href="javascript:');
   });
 });
