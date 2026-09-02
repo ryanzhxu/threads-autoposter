@@ -375,7 +375,41 @@ export class WorkerApp {
     const appName = this.env.APP_NAME;
 
     if (request.method === "GET" && path === "/") {
-      return html(renderDashboardPage({ appName, drafts: await drafts.listDrafts(), schedules: await schedules.listSchedules(), jobs: await jobs.listRecentJobs(6), dryRunMode: (await settings.getSettings()).dryRunMode, isConnected: Boolean((await settings.getThreadsConnection())?.accessToken) }));
+      const traffic = new TrafficRepository(this.env.DB);
+      const linkRepo = new LinkRepository(this.env.DB);
+      const since = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
+
+      const products = await traffic.listProducts();
+      const sources = await traffic.listActiveSources();
+
+      let pageviews7d: number | null = null;
+      for (const product of products) {
+        for (const point of await traffic.listDaily(product.id, since)) {
+          if (point.metric === "pageviews") pageviews7d = (pageviews7d ?? 0) + point.value;
+        }
+      }
+
+      const clicks = await linkRepo.clicksByCode(since);
+      const freshest = sources
+        .map((source) => (source.lastPolledAt ? Date.now() - Date.parse(source.lastPolledAt) : null))
+        .filter((ms): ms is number => ms !== null)
+        .sort((a, b) => a - b)[0];
+
+      return html(renderDashboardPage({
+        appName,
+        drafts: await drafts.listDrafts(),
+        schedules: await schedules.listSchedules(),
+        jobs: await jobs.listRecentJobs(6),
+        dryRunMode: (await settings.getSettings()).dryRunMode,
+        isConnected: Boolean((await settings.getThreadsConnection())?.accessToken),
+        traffic: {
+          products: products.length,
+          pageviews7d,
+          clicks7d: Object.values(clicks).reduce((sum, n) => sum + n, 0),
+          stalestSourceHours: freshest === undefined ? null : Math.floor(freshest / 3600000),
+          failingSources: sources.filter((source) => source.lastError).length
+        }
+      }));
     }
     if (request.method === "GET" && path === "/drafts") {
       const current = await settings.getSettings();
