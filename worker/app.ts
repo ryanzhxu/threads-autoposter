@@ -5,7 +5,7 @@ import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1Sett
 import { WorkerThreadsClient } from "./threads.js";
 import { TrafficRepository } from "./traffic/repository.js";
 import { pollAllTrafficSources } from "./traffic/poll.js";
-import { LinkRepository, buildDestination } from "./links.js";
+import { LinkRepository, handleShortLinkRedirect } from "./links.js";
 import type { Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
@@ -259,24 +259,7 @@ export class WorkerApp {
     // public by design: the code is the only credential a reader ever has.
     const shortCode = path.match(/^\/r\/(mkt_[a-z0-9]+)$/);
     if (request.method === "GET" && shortCode) {
-      const linkRepo = new LinkRepository(this.env.DB);
-      const link = await linkRepo.getByCode(shortCode[1]);
-      if (!link) return new Response("Unknown link", { status: 404 });
-
-      // Recording must never delay or break the redirect. A lost click is a
-      // smaller failure than a dead link in a live post.
-      try {
-        await linkRepo.recordClick(
-          link.id,
-          new Date().toISOString(),
-          request.headers.get("referer") ?? "",
-          request.headers.get("cf-ipcountry") ?? ""
-        );
-      } catch (error) {
-        console.error("click record failed", error);
-      }
-
-      return Response.redirect(buildDestination(link), 302);
+      return handleShortLinkRedirect(shortCode[1], request, new LinkRepository(this.env.DB));
     }
 
     if (path === "/api/schedule-feed") {

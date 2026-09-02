@@ -70,6 +70,19 @@ export class LinkRepository {
     utmCampaign?: string;
     utmContent?: string;
   }): Promise<Link> {
+    // Validate at creation time, where a bad value is still recoverable. Left
+    // unchecked, a typo would only surface as a dead link once a reader
+    // clicks it in an already-published post.
+    let parsed: URL;
+    try {
+      parsed = new URL(input.destinationUrl);
+    } catch {
+      throw new Error(`destinationUrl is not a valid URL: ${input.destinationUrl}`);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error(`destinationUrl must be http or https, got ${parsed.protocol}`);
+    }
+
     const link: Link = {
       id: crypto.randomUUID(),
       code: generateShortCode(),
@@ -133,5 +146,39 @@ export class LinkRepository {
       .all();
 
     return Object.fromEntries(rows.results.map((row) => [String(row.code), Number(row.clicks)]));
+  }
+}
+
+// Extracted so design rule 2 - click recording must never break the redirect -
+// is something a test can assert, not just something a reviewer checks by hand.
+export async function handleShortLinkRedirect(
+  code: string,
+  request: Request,
+  repo: LinkRepository
+): Promise<Response> {
+  const link = await repo.getByCode(code);
+  if (!link) return new Response("Unknown link", { status: 404 });
+
+  // Recording must never delay or break the redirect. A lost click is a
+  // smaller failure than a dead link in a live post.
+  try {
+    await repo.recordClick(
+      link.id,
+      new Date().toISOString(),
+      request.headers.get("referer") ?? "",
+      request.headers.get("cf-ipcountry") ?? ""
+    );
+  } catch (error) {
+    console.error("click record failed", error);
+  }
+
+  // Defense in depth for a row already in the database (hand-inserted, or
+  // written before this validation existed): an unusable destination must
+  // not become an unhandled throw at redirect time.
+  try {
+    return Response.redirect(buildDestination(link), 302);
+  } catch (error) {
+    console.error("failed to build destination", error);
+    return new Response("Link destination is invalid", { status: 500 });
   }
 }

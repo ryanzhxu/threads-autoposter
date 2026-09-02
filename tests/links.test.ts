@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { LinkRepository, buildDestination, generateShortCode } from "../worker/links.js";
+import { LinkRepository, buildDestination, generateShortCode, handleShortLinkRedirect } from "../worker/links.js";
 import { createTestD1, type TestD1 } from "./helpers/d1.js";
 import { applyAllMigrations } from "./helpers/migrations.js";
 
@@ -93,5 +93,72 @@ describe("LinkRepository", () => {
   it("reports zero clicks for a link nobody clicked", async () => {
     const link = await links.createLink(input);
     expect((await links.listLinks()).find((l) => l.id === link.id)?.clicks).toBe(0);
+  });
+
+  it("rejects a destinationUrl that new URL() cannot parse", async () => {
+    await expect(links.createLink({ ...input, destinationUrl: "not a url" })).rejects.toThrow();
+  });
+
+  it("rejects a non-http(s) scheme, such as javascript:, even though new URL() parses it", async () => {
+    await expect(links.createLink({ ...input, destinationUrl: "javascript:alert(1)" })).rejects.toThrow();
+  });
+
+  it("still accepts a valid https URL", async () => {
+    const created = await links.createLink(input);
+    expect(created.destinationUrl).toBe(input.destinationUrl);
+  });
+});
+
+describe("handleShortLinkRedirect", () => {
+  const input = {
+    productId: "prod_quirky",
+    destinationUrl: "https://quirky.gg/apps/cosmic",
+    utmSource: "threads",
+    utmMedium: "social",
+    utmCampaign: "orbit"
+  };
+
+  it("returns 302 with a Location containing utm_content=<the code> for a known code", async () => {
+    const link = await links.createLink(input);
+    const response = await handleShortLinkRedirect(link.code, new Request("https://x/r/" + link.code), links);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toContain(`utm_content=${link.code}`);
+  });
+
+  it("returns 404 for an unknown code", async () => {
+    const response = await handleShortLinkRedirect("mkt_nope99", new Request("https://x/r/mkt_nope99"), links);
+    expect(response.status).toBe(404);
+  });
+
+  // The design-rule guard: click recording must never break the redirect.
+  it("still returns 302 with the correct Location when recordClick rejects", async () => {
+    const link = await links.createLink(input);
+
+    class RejectingClickRepo extends LinkRepository {
+      async recordClick(): Promise<void> {
+        throw new Error("db unavailable");
+      }
+    }
+    const rejecting = new RejectingClickRepo(db);
+
+    const response = await handleShortLinkRedirect(link.code, new Request("https://x/r/" + link.code), rejecting);
+
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toContain(`utm_content=${link.code}`);
+  });
+
+  it("returns 500, not an unhandled throw, when the stored destination_url is unusable", async () => {
+    // Bypass createLink's validation to simulate a row written before it
+    // existed, or inserted by hand.
+    await db
+      .prepare(
+        "INSERT INTO links (id, code, product_id, destination_url, created_at) VALUES (?, ?, ?, ?, ?)"
+      )
+      .bind("l-bad", "mkt_bad001", "prod_quirky", "not a url", "t")
+      .run();
+
+    const response = await handleShortLinkRedirect("mkt_bad001", new Request("https://x/r/mkt_bad001"), links);
+    expect(response.status).toBe(500);
   });
 });
