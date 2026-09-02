@@ -1,4 +1,4 @@
-# Threads Autoposter
+# Flywheel
 
 A production-leaning starter app for drafting, scheduling, and publishing Threads posts with Gemini-generated copy and Meta Threads OAuth wiring points.
 
@@ -21,7 +21,7 @@ It is designed to be useful before real credentials are added:
 ## Local setup
 
 ```bash
-cd /Users/ryan.xu/Documents/Codex/2026-06-01/files-mentioned-by-the-user-threads/threads-autoposter
+cd ~/Developer/flywheel
 cp .env.example .env
 npm install
 ```
@@ -111,6 +111,8 @@ npm start
 Render uses the `buildCommand` and `startCommand` from `render.yaml`.
 The app listens on `/healthz` for health checks.
 On the free tier, SQLite data lives on an ephemeral filesystem and may be lost on restart, redeploy, or spin-down.
+
+The Cloudflare Worker/D1/Cron/Queues migration is in progress. The deployed Worker is currently in dry-run mode; production OAuth cutover and Render retirement remain gated. See the staged plan in [docs/cloudflare-migration-plan.md](docs/cloudflare-migration-plan.md).
 
 ## Logs
 

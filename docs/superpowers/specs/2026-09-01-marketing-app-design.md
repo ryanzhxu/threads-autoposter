@@ -1,8 +1,8 @@
-# Marketing App — Design
+# Flywheel — Design
 
 Date: 2026-09-01
 Status: approved for planning
-Repo: grows `threads-autoposter` in place
+Repo: `~/Developer/flywheel`, renamed from `threads-autoposter` and grown in place
 
 ## 1. Purpose
 
@@ -23,12 +23,12 @@ Three capabilities, in dependency order:
 |---|---|
 | Ambition | Closed loop: brain, execution, and measurement |
 | Form factor | Hybrid. Claude Code skills judge, the app holds state |
-| Codebase | Grow `threads-autoposter` in place. No new repo |
+| Codebase | Grow the existing repo in place. No new repo |
 | Channels, target set | Threads, Instagram, Reddit, Hacker News, Product Hunt, Xiaohongshu, TikTok |
 | Autonomy | Draft only, on every channel, with per-post approval |
 | Traffic data | Cloudflare Analytics API plus per-app stats endpoints |
 | Registry scope | Quirky only at first, schema built for many |
-| Project name | Deferred. See section 11 |
+| Project name | `flywheel`. Partial rename, see section 11 |
 
 ## 3. The hybrid boundary
 
@@ -239,10 +239,24 @@ External setup, none of which blocks phase 1:
   for `content_publish`.
 - Reddit script-app registration.
 
-**Project name.** Deferred deliberately. The work grows an existing repo, so no
-name is required to start. Rename the repo and the Worker once the shape is
-real, which is cheaper than naming it now and renaming it twice. Precedent
-exists: Orbit became QuickRound became Quirky.
+**Project name.** `flywheel`, chosen 2026-09-01. It names the mechanism the
+design is built around: post, measure, learn, post better.
+
+The rename is deliberately partial. The folder, the git repo, and
+`package.json` become `flywheel`. The Worker name, the D1 `database_name`, and
+the queue names stay `threads-autoposter`, for three reasons:
+
+- Renaming the Worker deploys a **second** Worker. The old one keeps its
+  one-minute cron against the same D1, so both publish and the live account gets
+  duplicate posts.
+- The Worker name sets the `workers.dev` URL, which is registered inside the
+  Meta app as `THREADS_REDIRECT_URI`. Renaming breaks OAuth until the callback
+  is re-registered and all four secrets are set on the new Worker.
+- Cloudflare cannot rename a D1 database or a queue. `database_name` is
+  cosmetic anyway, since `database_id` is what binds.
+
+The permanent fix is a custom domain once phase 1 ships. That makes the Worker's
+internal name invisible and survives any future rename.
 
 ## 12. Phases
 

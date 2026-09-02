@@ -1,5 +1,5 @@
 {
-  "name": "threads-autoposter",
+  "name": "flywheel",
   "version": "0.1.0",
   "private": true,
   "description": "Threads autoposter with Gemini-powered draft generation, scheduling, and Meta OAuth wiring points.",
@@ -9,7 +9,10 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/src/index.js",
     "test": "vitest run",
-    "check": "tsc --noEmit -p tsconfig.json"
+    "check": "tsc --noEmit -p tsconfig.json",
+    "worker:check": "tsc --noEmit -p worker/tsconfig.json",
+    "worker:dev": "wrangler dev",
+    "worker:deploy": "wrangler deploy"
   },
   "engines": {
     "node": ">=22.0.0"
@@ -25,6 +28,7 @@
     "@types/node": "^22.10.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "wrangler": "^4.114.0"
   }
 }
