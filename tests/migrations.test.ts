@@ -105,4 +105,61 @@ describe("migrations", () => {
       db.prepare(insert).bind("l2", "mkt_aaa111", "prod_quirky", "https://quirky.gg", "t").run()
     ).rejects.toThrow();
   });
+
+  it("adds the workflow columns to drafts", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const cols = await db.prepare("PRAGMA table_info(drafts)").all<{ name: string }>();
+    const names = cols.results.map((c) => c.name);
+    for (const col of ["product_id", "link_id", "locale", "approved_at", "approved_by"]) {
+      expect(names).toContain(col);
+    }
+  });
+
+  it("leaves the eighteen campaign drafts unapproved and intact", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const row = await db
+      .prepare("SELECT COUNT(*) AS n FROM drafts WHERE generation_detail LIKE 'orbit-handoff%' AND approved_at IS NULL")
+      .first<{ n: number }>();
+    expect(row?.n).toBe(18);
+  });
+
+  it("refuses a publish job for an unapproved draft", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const draftId = (
+      await db.prepare("SELECT id FROM drafts WHERE generation_detail LIKE 'orbit-handoff%' LIMIT 1").first<{ id: string }>()
+    )?.id as string;
+
+    await expect(
+      db.prepare(
+        `INSERT INTO publish_jobs (id, draft_id, content_snapshot, segments_json, status, mode, created_at, updated_at)
+         VALUES ('j1', ?, 'body', '[]', 'queued', 'manual', 't', 't')`
+      ).bind(draftId).run()
+    ).rejects.toThrow(/approval/i);
+  });
+
+  it("allows a publish job once the draft is approved", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const draftId = (
+      await db.prepare("SELECT id FROM drafts WHERE generation_detail LIKE 'orbit-handoff%' LIMIT 1").first<{ id: string }>()
+    )?.id as string;
+
+    await db.prepare("UPDATE drafts SET approved_at = '2026-09-02T00:00:00.000Z', approved_by = 'ryan' WHERE id = ?").bind(draftId).run();
+    await db.prepare(
+      `INSERT INTO publish_jobs (id, draft_id, content_snapshot, segments_json, status, mode, created_at, updated_at)
+       VALUES ('j2', ?, 'body', '[]', 'queued', 'manual', 't', 't')`
+    ).bind(draftId).run();
+
+    const row = await db.prepare("SELECT COUNT(*) AS n FROM publish_jobs WHERE id = 'j2'").first<{ n: number }>();
+    expect(row?.n).toBe(1);
+  });
+
+  it("re-running 0006 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
 });
