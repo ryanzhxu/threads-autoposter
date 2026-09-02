@@ -3,6 +3,8 @@ import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, r
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
 import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
 import { WorkerThreadsClient } from "./threads.js";
+import { TrafficRepository } from "./traffic/repository.js";
+import { pollAllTrafficSources } from "./traffic/poll.js";
 import type { Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
@@ -233,6 +235,13 @@ export class WorkerApp {
     await this.maintainThreadsToken();
     await this.enqueueDueSchedules(nowIso);
     await this.checkGeoSignals();
+    // Traffic polling is last and self-isolating. A poller fault must never
+    // delay or skip the publish path above it.
+    try {
+      await pollAllTrafficSources({ repo: new TrafficRepository(this.env.DB), env: this.env });
+    } catch (error) {
+      console.error("traffic poll failed", error);
+    }
   }
 
   async fetch(request: Request): Promise<Response> {

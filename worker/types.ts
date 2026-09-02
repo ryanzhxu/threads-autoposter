@@ -39,6 +39,8 @@ export interface Env {
   THREADS_AUTH_BASE_URL: string;
   MEDIA_BASE_URL?: string;
   STATS_KEY?: string;
+  CF_API_TOKEN?: string;
+  CF_ACCOUNT_ID?: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   GEMINI_API_BASE_URL?: string;

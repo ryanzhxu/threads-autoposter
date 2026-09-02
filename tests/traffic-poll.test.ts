@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { TrafficRepository } from "../worker/traffic/repository.js";
+import { pollAllTrafficSources, shouldPollNow } from "../worker/traffic/poll.js";
+import type { Env } from "../worker/types.js";
+import { createTestD1, type TestD1 } from "./helpers/d1.js";
+import { applyAllMigrations } from "./helpers/migrations.js";
+
+let db: TestD1;
+let repo: TrafficRepository;
+
+const env = { CF_API_TOKEN: "cf-token", QUIRKY_STATS_TOKEN: "app-token" } as unknown as Env;
+const NOW = new Date("2026-08-31T10:00:00.000Z");
+
+function addSource(id: string, kind: string, config: string) {
+  db.exec(`INSERT INTO traffic_sources (id, product_id, kind, label, config_json, is_active, created_at, updated_at)
+           VALUES ('${id}','prod_quirky','${kind}','${id}','${config}',1,'t','t')`);
+}
+
+const cfPayload = {
+  data: { viewer: { zones: [{ httpRequests1dGroups: [
+    { dimensions: { date: "2026-08-31" }, sum: { pageViews: 508, requests: 1902 }, uniq: { uniques: 291 } }
+  ] }] } }
+};
+const appPayload = {
+  product: "quirky",
+  days: [{ date: "2026-08-31", metrics: { plays: 340, signups: 12 }, by_attribution: {} }]
+};
+
+beforeEach(() => {
+  db = createTestD1();
+  applyAllMigrations(db);
+  repo = new TrafficRepository(db);
+});
+
+describe("shouldPollNow", () => {
+  it("polls a source that has never been polled", () => {
+    expect(shouldPollNow(null, NOW)).toBe(true);
+  });
+  it("polls a source last polled over an hour ago", () => {
+    expect(shouldPollNow("2026-08-31T08:30:00.000Z", NOW)).toBe(true);
+  });
+  it("skips a source polled within the hour", () => {
+    expect(shouldPollNow("2026-08-31T09:30:00.000Z", NOW)).toBe(false);
+  });
+});
+
+describe("pollAllTrafficSources", () => {
+  it("writes points from both tiers and reports success", async () => {
+    addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
+    addSource("src_app", "app_endpoint", '{"statsUrl":"https://quirky.gg/_marketing/stats","tokenVar":"QUIRKY_STATS_TOKEN"}');
+
+    const fetchImpl = vi.fn(async (url: string) =>
+      new Response(JSON.stringify(url.includes("cloudflare") ? cfPayload : appPayload), { status: 200 })
+    ) as unknown as typeof fetch;
+
+    const summary = await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    expect(summary).toEqual({ polled: 2, succeeded: 2, failed: 0, pointsWritten: 5 });
+    const rows = await repo.listDaily("prod_quirky", "2026-08-01");
+    expect(rows.map((r) => r.metric).sort()).toEqual([
+      "pageviews", "plays", "requests", "signups", "unique_visitors"
+    ]);
+  });
+
+  it("re-fetches today and yesterday, so late data corrects itself", async () => {
+    addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(cfPayload), { status: 200 })) as unknown as typeof fetch;
+
+    await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    const body = JSON.parse((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body);
+    expect(body.variables.since).toBe("2026-08-30");
+    expect(body.variables.until).toBe("2026-08-31");
+  });
+
+  it("keeps polling the remaining sources after one fails", async () => {
+    addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
+    addSource("src_app", "app_endpoint", '{"statsUrl":"https://quirky.gg/_marketing/stats","tokenVar":"QUIRKY_STATS_TOKEN"}');
+
+    const fetchImpl = vi.fn(async (url: string) =>
+      url.includes("cloudflare")
+        ? new Response("boom", { status: 503 })
+        : new Response(JSON.stringify(appPayload), { status: 200 })
+    ) as unknown as typeof fetch;
+
+    const summary = await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    expect(summary.succeeded).toBe(1);
+    expect(summary.failed).toBe(1);
+    const rows = await repo.listDaily("prod_quirky", "2026-08-01");
+    expect(rows.map((r) => r.metric).sort()).toEqual(["plays", "signups"]);
+  });
+
+  it("records the error on the failing source and writes no zero rows for it", async () => {
+    addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
+    const fetchImpl = vi.fn(async () => new Response("boom", { status: 503 })) as unknown as typeof fetch;
+
+    await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    const source = (await repo.listActiveSources()).find((s) => s.id === "src_cf");
+    expect(source?.lastError).toMatch(/503/);
+    expect(await repo.listDaily("prod_quirky", "2026-08-01")).toEqual([]);
+  });
+
+  it("skips a source that was polled within the hour", async () => {
+    addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
+    await repo.recordSourceSuccess("src_cf", "2026-08-31T09:30:00.000Z");
+
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const summary = await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    expect(summary.polled).toBe(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("fails a Cloudflare source with a clear error when the API token is unset", async () => {
+    addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+
+    await pollAllTrafficSources({ repo, env: {} as Env, now: NOW, fetchImpl });
+
+    const source = (await repo.listActiveSources())[0];
+    expect(source.lastError).toMatch(/CF_API_TOKEN/);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("fails an app source with a clear error when its token variable is unset", async () => {
+    addSource("src_app", "app_endpoint", '{"statsUrl":"https://quirky.gg/_marketing/stats","tokenVar":"MISSING_VAR"}');
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+
+    await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    expect((await repo.listActiveSources())[0].lastError).toMatch(/MISSING_VAR/);
+  });
+});
