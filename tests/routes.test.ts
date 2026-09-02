@@ -429,6 +429,23 @@ describe("the home worklist", () => {
     expect(html).toMatch(/needs approval/i);
     const row = await w.db.prepare("SELECT COUNT(*) AS n FROM drafts WHERE approved_at IS NULL").first<{ n: number }>();
     expect(row?.n).toBeGreaterThanOrEqual(18);
+
+    // The count query above never touches the HTML, so on its own it cannot
+    // catch a needsApproval filter that silently returns []. Assert the
+    // campaign drafts' titles are actually rendered, and that the number of
+    // approve forms on the page matches the number of unapproved drafts.
+    const campaignDrafts = (
+      await w.db
+        .prepare("SELECT title FROM drafts WHERE approved_at IS NULL AND generation_detail LIKE 'orbit-handoff%' LIMIT 3")
+        .all<{ title: string }>()
+    ).results;
+    expect(campaignDrafts.length).toBeGreaterThan(0);
+    for (const draft of campaignDrafts) {
+      expect(html).toContain(draft.title);
+    }
+
+    const approveFormCount = html.split('/approve"').length - 1;
+    expect(approveFormCount).toBe(row?.n);
   });
 
   it("still renders when nothing needs approval", async () => {
@@ -436,12 +453,25 @@ describe("the home worklist", () => {
     w.db.exec("UPDATE drafts SET approved_at = '2026-09-02T00:00:00.000Z'");
     const res = await w.get("/");
     expect(res.status).toBe(200);
-    expect(await res.text()).toMatch(/nothing waiting|all clear|no drafts/i);
+    const html = await res.text();
+    expect(html).toMatch(/nothing waiting|all clear|no drafts/i);
+    // The empty-state copy alone does not prove the list is actually empty -
+    // assert no approve form survives either.
+    expect(html).not.toContain('/approve"');
   });
 
   it("keeps the traffic tiles on the page", async () => {
     const w = newWorker();
     const html = await (await w.get("/")).text();
     expect(html).toContain("Pageviews, 7 days");
+  });
+
+  it("leads with what needs action, not with statistics", async () => {
+    const w = newWorker();
+    const html = await (await w.get("/")).text();
+    const order = ["Needs approval", "Scheduled next", "Recently published", "Pageviews, 7 days"]
+      .map((heading) => html.indexOf(heading));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 });
