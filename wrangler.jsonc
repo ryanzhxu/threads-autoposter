@@ -13,7 +13,7 @@
     "APP_URL": "https://threads-autoposter.rxlab.workers.dev",
     "DEFAULT_TIME_ZONE": "America/Vancouver",
     "DRY_RUN_MODE": "true",
-    "MEDIA_BASE_URL": "https://playorbit.pages.dev/promo",
+    "MEDIA_BASE_URL": "https://promo.quirky.gg",
     "THREADS_SCOPES": "threads_basic,threads_content_publish,threads_manage_replies",
     "THREADS_API_BASE_URL": "https://graph.threads.net",
     "THREADS_AUTH_BASE_URL": "https://threads.net/oauth/authorize",
