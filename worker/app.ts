@@ -123,7 +123,18 @@ export class WorkerApp {
       });
       throw error;
     }
-    await this.env.PUBLISH_QUEUE.send({ jobId: id });
+    try {
+      await this.env.PUBLISH_QUEUE.send({ jobId: id });
+    } catch (error) {
+      // Approval is already consumed at this point, and it is deliberately
+      // NOT restored here: leaving it consumed means the next cron tick
+      // hits the ApprovalRequiredError -> blocked_publishes path below
+      // instead of silently retrying a possibly-broken queue every minute.
+      await this.jobs.deleteJob(id).catch((cleanupError) => {
+        console.error("failed to remove orphaned publish job", id, cleanupError);
+      });
+      throw error;
+    }
     return id;
   }
 
@@ -139,7 +150,14 @@ export class WorkerApp {
           await this.enqueueJob(draft, "scheduled", schedule.id, schedule.nextRunAt);
           enqueued += 1;
         } catch (error) {
-          if (!(error instanceof ApprovalRequiredError)) throw error;
+          if (!(error instanceof ApprovalRequiredError)) {
+            // Never let one schedule's failure abort the whole cron tick -
+            // checkGeoSignals() and traffic-source polling run after this
+            // loop in scheduled(), and an uncaught throw here would silently
+            // stop them too. Log and move on to the next schedule.
+            console.error("failed to enqueue schedule", schedule.id, error);
+            continue;
+          }
           // Leave the schedule untouched. markEnqueued would deactivate a
           // 'once' schedule or advance a recurring one, so marking a blocked
           // schedule would silently cancel a post the operator meant to send.
