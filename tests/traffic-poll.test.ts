@@ -131,6 +131,34 @@ describe("pollAllTrafficSources", () => {
     expect(await repo.listDaily("prod_quirky", "2026-08-01")).toEqual([]);
   });
 
+  it("isolates one hostname's traffic with one query per day, for a zone shared by several subdomains", async () => {
+    addSource("src_cf_host", "cloudflare_zone", '{"zoneTag":"zone-ryanxu","hostname":"personality.ryanxu.dev"}');
+
+    const hostPayload = (pageViews: number) => ({
+      data: { viewer: { zones: [{ httpRequestsAdaptiveGroups: [{ sum: { pageViews, requests: pageViews + 10 }, uniq: { uniques: Math.floor(pageViews / 2) } }] }] } }
+    });
+
+    const calls: Array<{ start: string; end: string }> = [];
+    const fetchImpl = vi.fn(async (_url: string, init: { body: string }) => {
+      const body = JSON.parse(init.body);
+      calls.push({ start: body.variables.start, end: body.variables.end });
+      const day = body.variables.start.slice(0, 10);
+      return new Response(JSON.stringify(hostPayload(day === "2026-08-30" ? 40 : 60)), { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const summary = await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
+
+    expect(summary).toEqual({ polled: 1, succeeded: 1, failed: 0, pointsWritten: 6 });
+    // One query per calendar day in [since, until], not one range query.
+    expect(calls).toEqual([
+      { start: "2026-08-30T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
+      { start: "2026-08-31T00:00:00.000Z", end: "2026-09-01T00:00:00.000Z" }
+    ]);
+    const rows = await repo.listDaily("prod_quirky", "2026-08-01");
+    const pageviews = rows.filter((r) => r.metric === "pageviews").sort((a, b) => a.date.localeCompare(b.date));
+    expect(pageviews.map((r) => r.value)).toEqual([40, 60]);
+  });
+
   it("skips a source that was polled within the hour", async () => {
     addSource("src_cf", "cloudflare_zone", '{"zoneTag":"zone-abc"}');
     await repo.recordSourceSuccess("src_cf", "2026-08-31T09:30:00.000Z");

@@ -1,6 +1,6 @@
 import type { Env } from "../types.js";
 import { fetchAppEndpointDaily } from "./app-endpoint.js";
-import { fetchCloudflareDaily, type FetchLike } from "./cloudflare.js";
+import { fetchCloudflareDaily, fetchCloudflareHostDaily, type FetchLike } from "./cloudflare.js";
 import type { DailyPoint, TrafficRepository, TrafficSource } from "./repository.js";
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -46,6 +46,10 @@ async function fetchForSource(
     if (!apiToken) throw new Error("CF_API_TOKEN is not set on the Worker");
     const zoneTag = source.config.zoneTag;
     if (!zoneTag) throw new Error(`Source ${source.id} has no zoneTag in config_json`);
+    // hostname is set when a zone is shared by several subdomains (e.g. ryanxu.dev):
+    // it isolates one app's traffic instead of reporting the whole zone's.
+    const hostname = source.config.hostname;
+    if (hostname) return fetchCloudflareHostDaily({ zoneTag, apiToken, hostname, since, until, fetchImpl: deps.fetchImpl });
     return fetchCloudflareDaily({ zoneTag, apiToken, since, until, fetchImpl: deps.fetchImpl });
   }
 
