@@ -13,12 +13,17 @@ const CONTAINER_MISSING = JSON.stringify({
  * Fake Threads endpoints. `publishOutcomes` is consumed one entry per call to
  * /me/threads_publish, so a test can make the first attempt fail and the next succeed.
  */
-function fakeThreads(publishOutcomes: Array<"ok" | "missing" | "expired">) {
+function fakeThreads(publishOutcomes: Array<"ok" | "missing" | "expired">, mediaContentType?: string) {
   const calls: string[] = [];
-  const fetcher = async (input: URL | RequestInfo): Promise<Response> => {
+  const bodies: string[] = [];
+  const fetcher = async (input: URL | RequestInfo, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     calls.push(url);
+    if (mediaContentType && init?.method === "HEAD") {
+      return new Response(null, { status: 200, headers: { "content-type": mediaContentType } });
+    }
     if (url.endsWith("/me/threads")) {
+      if (init?.body) bodies.push(String(init.body));
       return new Response(JSON.stringify({ id: "container-1" }), { status: 200 });
     }
     if (url.endsWith("/me/threads_publish")) {
@@ -29,10 +34,14 @@ function fakeThreads(publishOutcomes: Array<"ok" | "missing" | "expired">) {
       }
       return new Response(JSON.stringify({ id: "post-1" }), { status: 200 });
     }
+    // GET /{containerId}?fields=status,error_message while polling for the container to settle.
+    if (url.includes("fields=status")) {
+      return new Response(JSON.stringify({ status: "FINISHED" }), { status: 200 });
+    }
     // GET /{postId} for the permalink.
     return new Response(JSON.stringify({ id: "post-1", permalink: "https://threads.net/p/1" }), { status: 200 });
   };
-  return { fetcher: fetcher as unknown as typeof fetch, calls };
+  return { fetcher: fetcher as unknown as typeof fetch, calls, bodies };
 }
 
 const publishCalls = (calls: string[]) => calls.filter((c) => c.endsWith("/me/threads_publish")).length;
@@ -64,5 +73,31 @@ describe("publishing a text post through a container that Meta has not settled y
 
     await expect(client.publishThread("tok", ["hello"])).rejects.toThrow(/Session has expired/);
     expect(publishCalls(calls)).toBe(1);
+  });
+});
+
+describe("attaching media to a post", () => {
+  it("sends media_type IMAGE and image_url for a still image, not video_url", async () => {
+    const { fetcher, bodies } = fakeThreads(["ok"], "image/png");
+    const client = new WorkerThreadsClient(env, fetcher, async () => {});
+
+    await client.publishThread("tok", ["hello"], "https://example.com/og/hub.png");
+
+    const createBody = new URLSearchParams(bodies[0]);
+    expect(createBody.get("media_type")).toBe("IMAGE");
+    expect(createBody.get("image_url")).toBe("https://example.com/og/hub.png");
+    expect(createBody.get("video_url")).toBeNull();
+  });
+
+  it("still sends media_type VIDEO and video_url for a video clip", async () => {
+    const { fetcher, bodies } = fakeThreads(["ok"], "video/mp4");
+    const client = new WorkerThreadsClient(env, fetcher, async () => {});
+
+    await client.publishThread("tok", ["hello"], "https://example.com/clip.mp4");
+
+    const createBody = new URLSearchParams(bodies[0]);
+    expect(createBody.get("media_type")).toBe("VIDEO");
+    expect(createBody.get("video_url")).toBe("https://example.com/clip.mp4");
+    expect(createBody.get("image_url")).toBeNull();
   });
 });

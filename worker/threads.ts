@@ -112,12 +112,13 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
   }
 
   /**
-   * Confirm a media URL really serves media before handing it to Meta.
+   * Confirm a media URL really serves media before handing it to Meta, and report
+   * which kind it is so the caller knows whether to send video_url or image_url.
    * Cloudflare Pages answers unknown paths with index.html and HTTP 200 rather than
    * a 404, so a mistyped filename would send Meta a web page and fail the container
    * with an error that names nothing useful. Fail here instead, where the cause is clear.
    */
-  private async assertMediaReachable(mediaUrl: string): Promise<void> {
+  private async assertMediaReachable(mediaUrl: string): Promise<"video" | "image"> {
     let response: Response;
     try {
       response = await this.fetcher(mediaUrl, { method: "HEAD" });
@@ -128,9 +129,9 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
       throw new Error(`Media URL returned HTTP ${response.status}: ${mediaUrl}`);
     }
     const type = response.headers.get("content-type") ?? "";
-    if (!/^video\/|^image\//.test(type)) {
-      throw new Error(`Media URL served "${type}" instead of video/* or image/*: ${mediaUrl}. The host is probably returning a fallback page for a path that does not exist.`);
-    }
+    if (type.startsWith("video/")) return "video";
+    if (type.startsWith("image/")) return "image";
+    throw new Error(`Media URL served "${type}" instead of video/* or image/*: ${mediaUrl}. The host is probably returning a fallback page for a path that does not exist.`);
   }
 
   /** Poll a media container until Meta finishes transcoding. Text containers skip this. */
@@ -186,14 +187,14 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
    * One tag per post, so it rides on the first segment only.
    */
   async publishThread(accessToken: string, segments: string[], mediaUrl?: string, topicTag?: string): Promise<{ postId: string; permalink: string }> {
-    if (mediaUrl) await this.assertMediaReachable(mediaUrl);
+    const mediaKind = mediaUrl ? await this.assertMediaReachable(mediaUrl) : undefined;
     let replyToId = "";
     let firstPostId = "";
     for (const [index, segment] of segments.entries()) {
       // Media rides on the first segment only; later segments are replies in the chain.
       const attachMedia = Boolean(mediaUrl) && index === 0;
-      const createBody = new URLSearchParams({ media_type: attachMedia ? "VIDEO" : "TEXT", text: segment, access_token: accessToken });
-      if (attachMedia) createBody.set("video_url", mediaUrl as string);
+      const createBody = new URLSearchParams({ media_type: attachMedia ? (mediaKind === "image" ? "IMAGE" : "VIDEO") : "TEXT", text: segment, access_token: accessToken });
+      if (attachMedia) createBody.set(mediaKind === "image" ? "image_url" : "video_url", mediaUrl as string);
       if (topicTag && index === 0) {
         const clean = topicTag.replace(/[.&]/g, "").trim().slice(0, 50);
         if (clean) createBody.set("topic_tag", clean);

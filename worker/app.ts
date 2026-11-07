@@ -108,7 +108,7 @@ export class WorkerApp {
     // than what was actually approved.
     await this.jobs.createJob({
       id, draftId: draft.id, scheduleId, contentSnapshot: draft.body, segmentsJson: JSON.stringify(segments),
-      hashtagsSnapshot: draft.hashtags, mediaUrlSnapshot: this.mediaUrlForDraft(draft) ?? null,
+      hashtagsSnapshot: draft.hashtags, mediaUrlSnapshot: (await this.mediaUrlForDraft(draft)) ?? null,
       mode, scheduledFor
     });
     try {
@@ -212,7 +212,7 @@ export class WorkerApp {
         // job predates migration 0010 (or the migration has not been applied
         // yet) - fall back to the live draft so old and in-flight rows keep
         // publishing exactly as they did before this snapshot existed.
-        const mediaUrl = job.mediaUrlSnapshot ?? this.mediaUrlForDraft(draft);
+        const mediaUrl = job.mediaUrlSnapshot ?? (await this.mediaUrlForDraft(draft));
         const hashtags = job.hashtagsSnapshot ?? draft.hashtags;
         const result = await this.threads.publishThread(connection.accessToken, segments, mediaUrl, hashtags);
         await this.jobs.markCompleted(job.id, "published", { providerPostId: result.postId, publishedUrl: result.permalink, errorMessage: "", finishedAt: new Date().toISOString() });
@@ -226,17 +226,22 @@ export class WorkerApp {
   /**
    * Resolve the promo clip for a campaign draft. Drafts are tagged
    * orbit-handoff:<app> (English) or orbit-handoff-yue:<app> (HK Cantonese); clips are
-   * published at MEDIA_BASE_URL under matching names. Anything else publishes as text.
+   * published at MEDIA_BASE_URL under matching names. Anything else falls back to the
+   * draft's product asset_path (a still image), or publishes as text if neither is set.
    */
-  private mediaUrlForDraft(draft: { generationDetail?: string }): string | undefined {
+  private async mediaUrlForDraft(draft: { generationDetail?: string; productId?: string | null }): Promise<string | undefined> {
     const base = this.env.MEDIA_BASE_URL;
-    if (!base) return undefined;
-    const match = /^orbit-handoff(-yue)?:(.+)$/.exec(draft.generationDetail ?? "");
-    if (!match) return undefined;
-    const [, isYue, app] = match;
-    // glowup is a rendered promo card with no Cantonese variant.
-    if (isYue && app === "glowup") return undefined;
-    return isYue ? `${base}/yue/${app}.mp4` : `${base}/${app}.mp4`;
+    const match = base ? /^orbit-handoff(-yue)?:(.+)$/.exec(draft.generationDetail ?? "") : null;
+    if (match) {
+      const [, isYue, app] = match;
+      // glowup is a rendered promo card with no Cantonese variant.
+      if (isYue && app === "glowup") return undefined;
+      return isYue ? `${base}/yue/${app}.mp4` : `${base}/${app}.mp4`;
+    }
+    if (!draft.productId) return undefined;
+    const row = await this.env.DB.prepare("SELECT asset_path FROM products WHERE id = ?").bind(draft.productId).first<{ asset_path: unknown }>();
+    const assetPath = row?.asset_path ? String(row.asset_path) : "";
+    return assetPath || undefined;
   }
 
   async queue(batch: MessageBatch<{ jobId: string }>): Promise<void> {
