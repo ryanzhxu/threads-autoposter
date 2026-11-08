@@ -29,3 +29,46 @@ if (generateForm) {
     updateGenerateFormMode();
   }
 }
+
+const scheduleFilterForm = document.querySelector("#schedule-filter");
+
+if (scheduleFilterForm) {
+  const dateInput = scheduleFilterForm.querySelector('input[name="date"]');
+  const monthInput = scheduleFilterForm.querySelector('input[name="month"]');
+  const clearButton = scheduleFilterForm.querySelector("#schedule-filter-clear");
+  const rows = document.querySelectorAll("#schedule-filter-rows tr");
+  const emptyMessage = document.querySelector("#schedule-filter-empty");
+
+  const applyScheduleFilter = () => {
+    const date = dateInput ? dateInput.value : "";
+    const month = monthInput ? monthInput.value : "";
+    let visibleCount = 0;
+
+    rows.forEach((row) => {
+      const rowDate = row.getAttribute("data-next-run-date") || "";
+      const matches = date ? rowDate === date : month ? rowDate.startsWith(month) : true;
+      row.style.display = matches ? "" : "none";
+      if (matches) {
+        visibleCount += 1;
+      }
+    });
+
+    if (emptyMessage) {
+      emptyMessage.style.display = rows.length > 0 && visibleCount === 0 ? "" : "none";
+    }
+  };
+
+  if (dateInput) {
+    dateInput.addEventListener("input", applyScheduleFilter);
+  }
+  if (monthInput) {
+    monthInput.addEventListener("input", applyScheduleFilter);
+  }
+  if (clearButton) {
+    clearButton.addEventListener("click", () => {
+      if (dateInput) dateInput.value = "";
+      if (monthInput) monthInput.value = "";
+      applyScheduleFilter();
+    });
+  }
+}

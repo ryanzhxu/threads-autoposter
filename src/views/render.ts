@@ -1,4 +1,4 @@
-import { formatDateTime } from "../lib/time.js";
+import { formatDateTime, localDateString } from "../lib/time.js";
 import { splitThreadSegments } from "../lib/text.js";
 import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
 
@@ -291,12 +291,9 @@ export function renderSchedulesPage(input: {
   drafts: Draft[];
   schedules: ScheduleWithDraft[];
   defaultTimeZone: string;
-  dateFilter?: string;
-  monthFilter?: string;
   flash?: string;
   appName?: string;
 }): string {
-  const isFiltered = Boolean(input.dateFilter || input.monthFilter);
   return renderPage({
     title: "Schedules",
     active: "/schedules",
@@ -340,22 +337,26 @@ export function renderSchedulesPage(input: {
       </section>
       <section class="card" style="margin-top: 18px;">
         <h2>Saved schedules</h2>
-        <form method="get" action="/schedules">
-          <label>Date<input type="date" name="date" value="${escapeHtml(input.dateFilter ?? "")}" /></label>
-          <label>Month<input type="month" name="month" value="${escapeHtml(input.monthFilter ?? "")}" /></label>
+        ${input.schedules.length > 0
+          ? `
+        <form id="schedule-filter" onsubmit="return false">
+          <label>Date<input type="date" name="date" /></label>
+          <label>Month<input type="month" name="month" /></label>
           <div class="actions">
-            <button type="submit">Filter</button>
-            ${isFiltered ? `<a class="button secondary" href="/schedules">Clear filter</a>` : ""}
+            <button type="button" id="schedule-filter-clear" class="secondary">Clear filter</button>
           </div>
         </form>
-        ${input.schedules.length === 0 ? `<p class='muted'>${isFiltered ? "No schedules match this filter." : "No schedules saved yet."}</p>` : ""}
+        `
+          : ""}
+        ${input.schedules.length === 0 ? "<p class='muted'>No schedules saved yet.</p>" : ""}
+        <p class="muted" id="schedule-filter-empty" style="display: none;">No schedules match this filter.</p>
         <table>
           <thead><tr><th>Label</th><th>Draft</th><th>Next run</th><th>Status</th><th></th></tr></thead>
-          <tbody>
+          <tbody id="schedule-filter-rows">
             ${input.schedules
               .map(
                 (schedule) => `
-                  <tr>
+                  <tr data-next-run-date="${localDateString(schedule.nextRunAt, schedule.timeZone)}">
                     <td>${escapeHtml(schedule.label)}<div class="muted">${escapeHtml(schedule.scheduleType)}</div></td>
                     <td>${escapeHtml(schedule.draftTitle)}</td>
                     <td>${escapeHtml(formatDateTime(schedule.nextRunAt, schedule.timeZone))}</td>
