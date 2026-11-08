@@ -134,8 +134,10 @@ describe("pollAllTrafficSources", () => {
   it("isolates one hostname's traffic with one query per day, for a zone shared by several subdomains", async () => {
     addSource("src_cf_host", "cloudflare_zone", '{"zoneTag":"zone-ryanxu","hostname":"personality.ryanxu.dev"}');
 
-    const hostPayload = (pageViews: number) => ({
-      data: { viewer: { zones: [{ httpRequestsAdaptiveGroups: [{ sum: { pageViews, requests: pageViews + 10 }, uniq: { uniques: Math.floor(pageViews / 2) } }] }] } }
+    // httpRequestsAdaptiveGroups has no pageViews/uniq block (confirmed against
+    // Cloudflare's own GraphQL schema) - just a top-level `count` and `sum.visits`.
+    const hostPayload = (count: number) => ({
+      data: { viewer: { zones: [{ httpRequestsAdaptiveGroups: [{ count, sum: { visits: Math.floor(count / 2) } }] }] } }
     });
 
     const calls: Array<{ start: string; end: string }> = [];
@@ -148,15 +150,18 @@ describe("pollAllTrafficSources", () => {
 
     const summary = await pollAllTrafficSources({ repo, env, now: NOW, fetchImpl });
 
-    expect(summary).toEqual({ polled: 1, succeeded: 1, failed: 0, pointsWritten: 6 });
+    expect(summary).toEqual({ polled: 1, succeeded: 1, failed: 0, pointsWritten: 4 });
     // One query per calendar day in [since, until], not one range query.
     expect(calls).toEqual([
       { start: "2026-08-30T00:00:00.000Z", end: "2026-08-31T00:00:00.000Z" },
       { start: "2026-08-31T00:00:00.000Z", end: "2026-09-01T00:00:00.000Z" }
     ]);
     const rows = await repo.listDaily("prod_quirky", "2026-08-01");
-    const pageviews = rows.filter((r) => r.metric === "pageviews").sort((a, b) => a.date.localeCompare(b.date));
-    expect(pageviews.map((r) => r.value)).toEqual([40, 60]);
+    const requests = rows.filter((r) => r.metric === "requests").sort((a, b) => a.date.localeCompare(b.date));
+    const uniqueVisitors = rows.filter((r) => r.metric === "unique_visitors").sort((a, b) => a.date.localeCompare(b.date));
+    expect(requests.map((r) => r.value)).toEqual([40, 60]);
+    expect(uniqueVisitors.map((r) => r.value)).toEqual([20, 30]);
+    expect(rows.some((r) => r.metric === "pageviews")).toBe(false);
   });
 
   it("skips a source that was polled within the hour", async () => {

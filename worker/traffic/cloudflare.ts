@@ -22,12 +22,20 @@ const QUERY = `query($zoneTag:String!,$since:Date!,$until:Date!){
 // traffic with it. httpRequestsAdaptiveGroups can filter by clientRequestHTTPHost,
 // but has no daily dimension of its own, so one query is made per calendar day
 // and the loop does the bucketing httpRequests1dGroups gives for free.
+//
+// This dataset's schema (confirmed by introspecting ZoneHttpRequestsAdaptiveGroupsSum)
+// has no pageViews field and no uniq block at all - those are curated fields unique to
+// httpRequests1dGroups. The closest honest substitutes are the group's own `count`
+// (every matching request, same meaning as sum.requests above) and `sum.visits`
+// (Cloudflare's own new-session counter, the nearest per-host proxy for unique
+// visitors). There is deliberately no per-host "pageviews" point: inventing one from
+// raw request count would conflate page loads with every asset/API call.
 const HOST_QUERY = `query($zoneTag:String!,$host:String!,$start:Time!,$end:Time!){
   viewer{
     zones(filter:{zoneTag:$zoneTag}){
       httpRequestsAdaptiveGroups(limit:1,filter:{clientRequestHTTPHost:$host,datetime_geq:$start,datetime_lt:$end}){
-        sum{pageViews requests}
-        uniq{uniques}
+        count
+        sum{visits}
       }
     }
   }
@@ -35,8 +43,9 @@ const HOST_QUERY = `query($zoneTag:String!,$host:String!,$start:Time!,$end:Time!
 
 interface ZoneGroup {
   dimensions?: { date?: string };
-  sum?: { pageViews?: number; requests?: number };
+  sum?: { pageViews?: number; requests?: number; visits?: number };
   uniq?: { uniques?: number };
+  count?: number;
 }
 
 async function runQuery(options: { apiToken: string; query: string; variables: Record<string, unknown>; fetchImpl?: FetchLike }): Promise<{
@@ -143,7 +152,13 @@ export async function fetchCloudflareHostDaily(options: {
     if (!zone) {
       throw new Error(`Cloudflare Analytics returned no zone for zoneTag ${options.zoneTag}`);
     }
-    points.push(...pointsFromGroup(date, zone.httpRequestsAdaptiveGroups?.[0]));
+    const group = zone.httpRequestsAdaptiveGroups?.[0];
+    if (typeof group?.count === "number" && Number.isFinite(group.count)) {
+      points.push({ date, metric: "requests", value: group.count, source: "cloudflare_zone" });
+    }
+    if (typeof group?.sum?.visits === "number" && Number.isFinite(group.sum.visits)) {
+      points.push({ date, metric: "unique_visitors", value: group.sum.visits, source: "cloudflare_zone" });
+    }
     cursor = next;
   }
 
