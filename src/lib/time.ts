@@ -72,3 +72,7 @@ export function formatDateTime(value: string | null, timeZone: string): string {
 
   return dayjs(value).tz(timeZone).format("YYYY-MM-DD HH:mm z");
 }
+
+export function localDateString(value: string, timeZone: string): string {
+  return dayjs(value).tz(timeZone).format("YYYY-MM-DD");
+}

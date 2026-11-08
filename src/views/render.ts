@@ -291,9 +291,12 @@ export function renderSchedulesPage(input: {
   drafts: Draft[];
   schedules: ScheduleWithDraft[];
   defaultTimeZone: string;
+  dateFilter?: string;
+  monthFilter?: string;
   flash?: string;
   appName?: string;
 }): string {
+  const isFiltered = Boolean(input.dateFilter || input.monthFilter);
   return renderPage({
     title: "Schedules",
     active: "/schedules",
@@ -337,7 +340,15 @@ export function renderSchedulesPage(input: {
       </section>
       <section class="card" style="margin-top: 18px;">
         <h2>Saved schedules</h2>
-        ${input.schedules.length === 0 ? "<p class='muted'>No schedules saved yet.</p>" : ""}
+        <form method="get" action="/schedules">
+          <label>Date<input type="date" name="date" value="${escapeHtml(input.dateFilter ?? "")}" /></label>
+          <label>Month<input type="month" name="month" value="${escapeHtml(input.monthFilter ?? "")}" /></label>
+          <div class="actions">
+            <button type="submit">Filter</button>
+            ${isFiltered ? `<a class="button secondary" href="/schedules">Clear filter</a>` : ""}
+          </div>
+        </form>
+        ${input.schedules.length === 0 ? `<p class='muted'>${isFiltered ? "No schedules match this filter." : "No schedules saved yet."}</p>` : ""}
         <table>
           <thead><tr><th>Label</th><th>Draft</th><th>Next run</th><th>Status</th><th></th></tr></thead>
           <tbody>

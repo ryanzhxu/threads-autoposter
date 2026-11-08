@@ -1,4 +1,5 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
+import { localDateString } from "../src/lib/time.js";
 import { renderComposePage } from "../src/views/compose.js";
 import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
@@ -691,7 +692,18 @@ export class WorkerApp {
       const selected = url.searchParams.get("draftId");
       return html(renderDraftsPage({ appName, drafts: await drafts.listDrafts(), selectedDraft: selected ? await drafts.getDraft(selected) : null, settings: current, flash: url.searchParams.get("flash") ?? undefined }));
     }
-    if (request.method === "GET" && path === "/schedules") return html(renderSchedulesPage({ appName, drafts: await drafts.listDrafts(), schedules: await schedules.listSchedules(), defaultTimeZone: this.env.DEFAULT_TIME_ZONE, flash: url.searchParams.get("flash") ?? undefined }));
+    if (request.method === "GET" && path === "/schedules") {
+      const dateFilter = url.searchParams.get("date") || undefined;
+      const monthFilter = url.searchParams.get("month") || undefined;
+      const allSchedules = await schedules.listSchedules();
+      const filteredSchedules = allSchedules.filter((schedule) => {
+        const localDate = localDateString(schedule.nextRunAt, schedule.timeZone);
+        if (dateFilter) return localDate === dateFilter;
+        if (monthFilter) return localDate.startsWith(monthFilter);
+        return true;
+      });
+      return html(renderSchedulesPage({ appName, drafts: await drafts.listDrafts(), schedules: filteredSchedules, defaultTimeZone: this.env.DEFAULT_TIME_ZONE, dateFilter, monthFilter, flash: url.searchParams.get("flash") ?? undefined }));
+    }
     if (request.method === "GET" && path === "/history") return html(renderHistoryPage({ appName, jobs: await jobs.listRecentJobs(50), flash: url.searchParams.get("flash") ?? undefined }));
     if (request.method === "GET" && path === "/settings") {
       const connection = await settings.getThreadsConnection();
