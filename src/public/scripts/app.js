@@ -34,19 +34,20 @@ const scheduleFilterForm = document.querySelector("#schedule-filter");
 
 if (scheduleFilterForm) {
   const dateInput = scheduleFilterForm.querySelector('input[name="date"]');
-  const monthInput = scheduleFilterForm.querySelector('input[name="month"]');
+  const monthSelect = scheduleFilterForm.querySelector('select[name="month"]');
   const clearButton = scheduleFilterForm.querySelector("#schedule-filter-clear");
   const rows = document.querySelectorAll("#schedule-filter-rows tr");
   const emptyMessage = document.querySelector("#schedule-filter-empty");
 
   const applyScheduleFilter = () => {
     const date = dateInput ? dateInput.value : "";
-    const month = monthInput ? monthInput.value : "";
+    const month = monthSelect ? monthSelect.value : "";
     let visibleCount = 0;
 
     rows.forEach((row) => {
       const rowDate = row.getAttribute("data-next-run-date") || "";
-      const matches = date ? rowDate === date : month ? rowDate.startsWith(month) : true;
+      const rowMonth = rowDate.slice(5, 7);
+      const matches = date ? rowDate === date : month ? rowMonth === month : true;
       row.style.display = matches ? "" : "none";
       if (matches) {
         visibleCount += 1;
@@ -61,14 +62,17 @@ if (scheduleFilterForm) {
   if (dateInput) {
     dateInput.addEventListener("input", applyScheduleFilter);
   }
-  if (monthInput) {
-    monthInput.addEventListener("input", applyScheduleFilter);
+  if (monthSelect) {
+    monthSelect.addEventListener("change", applyScheduleFilter);
+    monthSelect.value = String(new Date().getMonth() + 1).padStart(2, "0");
   }
   if (clearButton) {
     clearButton.addEventListener("click", () => {
       if (dateInput) dateInput.value = "";
-      if (monthInput) monthInput.value = "";
+      if (monthSelect) monthSelect.value = "";
       applyScheduleFilter();
     });
   }
+
+  applyScheduleFilter();
 }

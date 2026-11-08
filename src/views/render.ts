@@ -4,6 +4,21 @@ import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types
 
 const DEFAULT_APP_NAME = "Flywheel";
 
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December"
+];
+
 export function escapeHtml(input: string): string {
   return input
     .replaceAll("&", "&amp;")
@@ -341,7 +356,15 @@ export function renderSchedulesPage(input: {
           ? `
         <form id="schedule-filter" onsubmit="return false">
           <label>Date<input type="date" name="date" /></label>
-          <label>Month<input type="month" name="month" /></label>
+          <label>Month
+            <select name="month">
+              <option value="">All months</option>
+              ${MONTH_NAMES.map((monthName, index) => {
+                const value = String(index + 1).padStart(2, "0");
+                return `<option value="${value}">${monthName}</option>`;
+              }).join("")}
+            </select>
+          </label>
           <div class="actions">
             <button type="button" id="schedule-filter-clear" class="secondary">Clear filter</button>
           </div>
