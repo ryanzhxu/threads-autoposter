@@ -6,7 +6,7 @@ import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, type TestWorker } from "./helpers/worker.js";
 
-const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/healthz"];
+const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/engagement", "/healthz"];
 
 // Every test builds its worker through this wrapper instead of calling
 // createTestWorker() directly, so its D1 handle (node:sqlite, in-memory) gets
@@ -436,6 +436,21 @@ describe("editing through the legacy draft editor preserves composer linkage", (
     expect(after?.locale).toBe("yue");
     // Editing a draft still revokes its approval - that rule must not weaken.
     expect(after?.approved_at).toBeNull();
+  });
+});
+
+describe("POST /settings preserves engagementEnabled", () => {
+  it("does not reset engagementEnabled to false when saving the main settings form", async () => {
+    const w = newWorker();
+    // Turn engagement on via its own route first.
+    await w.postForm("/engagement/toggle", { engagementEnabled: "on" });
+
+    // Saving the unrelated main settings form (no engagementEnabled field at all)
+    // must not flip it back off.
+    await w.postForm("/settings", { brandName: "New Brand Name" });
+
+    const row = await w.db.prepare("SELECT value FROM app_settings WHERE key = 'engagementEnabled'").first<{ value: string }>();
+    expect(row?.value).toBe("true");
   });
 });
 

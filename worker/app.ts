@@ -1,6 +1,7 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
 import { renderComposePage } from "../src/views/compose.js";
 import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
+import { renderEngagementPage } from "../src/views/engagement.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
 import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
@@ -42,7 +43,11 @@ function appSettingsFromForm(input: URLSearchParams): AppSettings {
   return {
     brandName: input.get("brandName") ?? "Your Brand", brandVoice: input.get("brandVoice") ?? "", defaultAudience: input.get("defaultAudience") ?? "",
     defaultTone: input.get("defaultTone") ?? "", websiteUrl: input.get("websiteUrl") ?? "", callToAction: input.get("callToAction") ?? "",
-    signature: input.get("signature") ?? "", postingGoals: input.get("postingGoals") ?? "", dryRunMode: input.has("dryRunMode")
+    signature: input.get("signature") ?? "", postingGoals: input.get("postingGoals") ?? "", dryRunMode: input.has("dryRunMode"),
+    // Placeholder only — the main settings form has no engagementEnabled checkbox.
+    // POST /settings below overrides this with the current persisted value so
+    // saving this form never flips engagement on/off as a side effect.
+    engagementEnabled: false
   };
 }
 
@@ -718,6 +723,26 @@ export class WorkerApp {
       return html(renderSettingsPage({ appName, settings: await settings.getSettings(), connectionLabel: connection?.accountName || connection?.accountId || "Not connected", hasThreadsEnv: Boolean(this.env.THREADS_APP_ID && this.env.THREADS_APP_SECRET && this.env.THREADS_REDIRECT_URI), hasGeminiEnv: Boolean(this.env.GEMINI_API_KEY), flash: url.searchParams.get("flash") ?? undefined }));
     }
 
+    if (request.method === "GET" && path === "/engagement") {
+      const current = await settings.getSettings();
+      return html(renderEngagementPage({ appName, candidates: await this.engagementRepo.listRecent(30), engagementEnabled: current.engagementEnabled, flash: url.searchParams.get("flash") ?? undefined }));
+    }
+    if (request.method === "POST" && path === "/engagement/submit") {
+      const input = await form(request);
+      const postUrl = (input.get("postUrl") ?? "").trim();
+      if (!/^https:\/\/www\.threads\.(com|net)\//.test(postUrl)) {
+        return redirect(`/engagement?flash=${encodeURIComponent("That doesn't look like a threads.com/threads.net post URL.")}`);
+      }
+      const created = await this.engagementRepo.createCandidateIfNew({ source: "manual", postUrl, discoveredAt: new Date().toISOString() });
+      return redirect(`/engagement?flash=${encodeURIComponent(created ? "Added. It takes priority over search results tomorrow." : "Already tracked.")}`);
+    }
+    if (request.method === "POST" && path === "/engagement/toggle") {
+      const input = await form(request);
+      const current = await settings.getSettings();
+      await settings.saveSettings({ ...current, engagementEnabled: input.has("engagementEnabled") });
+      return redirect("/engagement?flash=Saved.");
+    }
+
     if (request.method === "POST" && path === "/drafts/save") {
       const input = await form(request);
       const draft = await drafts.saveDraft({ id: input.get("id") || undefined, title: input.get("title") ?? "", prompt: input.get("prompt") ?? "", body: input.get("body") ?? "", hashtags: input.get("hashtags") ?? "", sourceUrl: input.get("sourceUrl") ?? "", audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "", status: (input.get("body") ?? "").trim() ? "ready" : "draft" });
@@ -764,7 +789,14 @@ export class WorkerApp {
     }
     const scheduleDelete = path.match(/^\/schedules\/([^/]+)\/delete$/);
     if (request.method === "POST" && scheduleDelete) { await schedules.deleteSchedule(scheduleDelete[1]); return redirect("/schedules?flash=Schedule%20deleted."); }
-    if (request.method === "POST" && path === "/settings") { await settings.saveSettings(appSettingsFromForm(await form(request))); return redirect("/settings?flash=Settings%20saved."); }
+    if (request.method === "POST" && path === "/settings") {
+      // The main settings form has no engagementEnabled checkbox (that lives on
+      // /engagement). Read the current value and keep it, so saving this form
+      // never silently flips engagement on/off as a side effect.
+      const current = await settings.getSettings();
+      await settings.saveSettings({ ...appSettingsFromForm(await form(request)), engagementEnabled: current.engagementEnabled });
+      return redirect("/settings?flash=Settings%20saved.");
+    }
 
     if (request.method === "GET" && path === "/auth/threads/start") {
       try {

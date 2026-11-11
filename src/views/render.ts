@@ -73,7 +73,8 @@ function nav(active: string): string {
     ["/drafts", "Drafts"],
     ["/schedules", "Schedules"],
     ["/history", "History"],
-    ["/settings", "Settings"]
+    ["/settings", "Settings"],
+    ["/engagement", "Engagement"]
   ];
 
   return `
