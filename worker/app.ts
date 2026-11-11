@@ -353,10 +353,20 @@ export class WorkerApp {
 
   async scheduledEngagement(nowIso: string): Promise<void> {
     try {
-      await runDailyEngagement({
+      const result = await runDailyEngagement({
         settings: this.settings, repo: this.engagementRepo, anthropic: this.anthropic,
         threads: this.threads, products: new TrafficRepository(this.env.DB), nowIso
       });
+      // Operational visibility only - these two keys are deliberately not part of
+      // the typed AppSettings interface. Same app_settings key/value table and
+      // upsert shape D1SettingsRepository.saveSettings already uses.
+      const reason = result.sent ? "sent" : (result.reason ?? "unknown");
+      await this.env.DB.prepare(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at"
+      ).bind("engagementLastRunAt", nowIso).run();
+      await this.env.DB.prepare(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at"
+      ).bind("engagementLastRunReason", reason).run();
     } catch (error) {
       // Same discipline as every other scheduled() step: a fault here must
       // never take down the rest of the cron dispatch.
