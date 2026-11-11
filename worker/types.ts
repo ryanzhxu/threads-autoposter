@@ -46,6 +46,9 @@ export interface Env {
   GEMINI_API_BASE_URL?: string;
   ANTHROPIC_API_KEY?: string;
   ANTHROPIC_MODEL?: string;
+  SOCIALAPI_API_KEY?: string;
+  SOCIALAPI_ACCOUNT_ID?: string;
+  SOCIALAPI_API_BASE_URL?: string;
 }
 
 export interface ScheduledController {

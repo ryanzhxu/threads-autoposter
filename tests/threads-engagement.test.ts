@@ -23,20 +23,3 @@ describe("resolvePostId", () => {
     expect(await client.resolvePostId("https://www.threads.com/@a/post/GONE")).toBeNull();
   });
 });
-
-describe("publishReply", () => {
-  it("creates a TEXT container with reply_to_id and publishes it", async () => {
-    const bodies: string[] = [];
-    const fetcher = async (input: URL | RequestInfo, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/me/threads")) { bodies.push(String(init?.body)); return new Response(JSON.stringify({ id: "container-1" }), { status: 200 }); }
-      if (url.endsWith("/me/threads_publish")) return new Response(JSON.stringify({ id: "reply-1" }), { status: 200 });
-      return new Response(JSON.stringify({ id: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" }), { status: 200 });
-    };
-    const client = new WorkerThreadsClient(env, fetcher as unknown as typeof fetch);
-    const result = await client.publishReply("token1", "17800000000000000", "built Quirky with Claude");
-    expect(result.postId).toBe("reply-1");
-    expect(bodies[0]).toContain("reply_to_id=17800000000000000");
-    expect(bodies[0]).toContain("media_type=TEXT");
-  });
-});

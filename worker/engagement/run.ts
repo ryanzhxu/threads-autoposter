@@ -2,6 +2,7 @@ import type { AsyncSettingsRepository } from "../../src/ports/async-publishing.j
 import type { D1EngagementRepository } from "./repository.js";
 import type { AnthropicEngagementClient } from "./anthropic.js";
 import type { WorkerThreadsClient } from "../threads.js";
+import type { SocialApiClient } from "./socialapi.js";
 import type { TrafficRepository } from "../traffic/repository.js";
 
 export const ENGAGEMENT_APP_SLUGS = ["quirky", "maplebenefits", "vancouverbusmap", "courtly", "neonkeep", "personality"] as const;
@@ -43,6 +44,7 @@ export async function runDailyEngagement(deps: {
   repo: D1EngagementRepository;
   anthropic: AnthropicEngagementClient;
   threads: WorkerThreadsClient;
+  socialApi: SocialApiClient;
   products: TrafficRepository;
   nowIso: string;
 }): Promise<EngagementRunResult> {
@@ -55,8 +57,10 @@ export async function runDailyEngagement(deps: {
   const alreadySentToday = await deps.repo.hasRepliedToday(deps.nowIso.slice(0, 10));
   if (alreadySentToday) return { ran: false, sent: false, reason: "already_sent_today" };
 
-  const connection = await deps.settings.getThreadsConnection();
-  if (!connection) return { ran: false, sent: false, reason: "not_connected" };
+  // Sending goes through SocialAPI now, not the Threads OAuth connection -
+  // reusing "not_connected" as the reason string since the meaning (nothing is
+  // hooked up to actually send) hasn't changed, only which thing is checked.
+  if (!deps.socialApi.configured) return { ran: false, sent: false, reason: "not_connected" };
 
   const discovered = await deps.anthropic.discoverCandidates();
   for (const candidate of discovered) {
@@ -110,11 +114,11 @@ export async function runDailyEngagement(deps: {
 
     let published: { postId: string; permalink: string };
     try {
-      published = await deps.threads.publishReply(connection.accessToken, resolvedId, replyText);
+      published = await deps.socialApi.publishReply(resolvedId, replyText);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      await deps.repo.markStatus(candidate.id, "blocked_pending_advanced_access", message);
-      return { ran: true, sent: false, reason: "blocked_pending_advanced_access" };
+      await deps.repo.markStatus(candidate.id, "failed", message);
+      return { ran: true, sent: false, reason: "failed" };
     }
 
     await deps.repo.markReplied(candidate.id, {

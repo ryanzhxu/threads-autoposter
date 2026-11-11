@@ -6,10 +6,11 @@ import { D1EngagementRepository } from "../worker/engagement/repository.js";
 
 function baseDeps(overrides: Partial<Parameters<typeof runDailyEngagement>[0]> = {}) {
   return {
-    settings: { getSettings: vi.fn().mockResolvedValue({ engagementEnabled: true }), getThreadsConnection: vi.fn().mockResolvedValue({ accessToken: "t" }) } as any,
+    settings: { getSettings: vi.fn().mockResolvedValue({ engagementEnabled: true }) } as any,
     repo: { hasRepliedToday: vi.fn().mockResolvedValue(false), createCandidateIfNew: vi.fn(), listPending: vi.fn().mockResolvedValue([]), markResolved: vi.fn(), markStatus: vi.fn(), markReplied: vi.fn() } as any,
     anthropic: { discoverCandidates: vi.fn().mockResolvedValue([]), screenAndDraft: vi.fn() } as any,
-    threads: { resolvePostId: vi.fn(), publishReply: vi.fn() } as any,
+    threads: { resolvePostId: vi.fn() } as any,
+    socialApi: { configured: true, publishReply: vi.fn() } as any,
     products: { listProducts: vi.fn().mockResolvedValue([]) } as any,
     nowIso: "2026-11-10T17:00:00.000Z",
     ...overrides
@@ -32,8 +33,8 @@ describe("runDailyEngagement guards", () => {
     expect(deps.anthropic.discoverCandidates).not.toHaveBeenCalled();
   });
 
-  it("does nothing and makes no API calls when there is no Threads connection yet", async () => {
-    const deps = baseDeps({ settings: { getSettings: vi.fn().mockResolvedValue({ engagementEnabled: true }), getThreadsConnection: vi.fn().mockResolvedValue(null) } as any });
+  it("does nothing and makes no API calls when SocialAPI is not configured", async () => {
+    const deps = baseDeps({ socialApi: { configured: false, publishReply: vi.fn() } as any });
     const result = await runDailyEngagement(deps);
     expect(result).toEqual({ ran: false, sent: false, reason: "not_connected" });
     expect(deps.anthropic.discoverCandidates).not.toHaveBeenCalled();
@@ -105,7 +106,7 @@ describe("runDailyEngagement sending", () => {
     ]);
     deps.threads.resolvePostId.mockResolvedValue("1");
     deps.anthropic.screenAndDraft.mockResolvedValueOnce({ relevant: true, appSlug: "quirky", replyText: "built Quirky with Claude" });
-    deps.threads.publishReply.mockResolvedValue({ postId: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" });
+    deps.socialApi.publishReply.mockResolvedValue({ postId: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" });
 
     const result = await runDailyEngagement(deps);
 
@@ -115,29 +116,29 @@ describe("runDailyEngagement sending", () => {
     expect(deps.anthropic.screenAndDraft).toHaveBeenCalledTimes(1); // never reaches c2
   });
 
-  it("records a send failure as blocked_pending_advanced_access, not failed, and stops for the day", async () => {
+  it("records a send failure as failed and stops for the day", async () => {
     const deps = baseDeps();
     deps.repo.listPending.mockResolvedValue([{ id: "c1", source: "manual", postUrl: "u1", postTextSnapshot: "s1", status: "new" }]);
     deps.threads.resolvePostId.mockResolvedValue("1");
     deps.anthropic.screenAndDraft.mockResolvedValue({ relevant: true, appSlug: "quirky", replyText: "built Quirky with Claude" });
-    deps.threads.publishReply.mockRejectedValue(new Error("Threads API 400 on /me/threads: permission denied"));
+    deps.socialApi.publishReply.mockRejectedValue(new Error("SocialAPI reply failed: 403 permission_missing"));
 
     const result = await runDailyEngagement(deps);
 
-    expect(result).toEqual({ ran: true, sent: false, reason: "blocked_pending_advanced_access" });
-    expect(deps.repo.markStatus).toHaveBeenCalledWith("c1", "blocked_pending_advanced_access", expect.stringContaining("permission denied"));
+    expect(result).toEqual({ ran: true, sent: false, reason: "failed" });
+    expect(deps.repo.markStatus).toHaveBeenCalledWith("c1", "failed", expect.stringContaining("permission_missing"));
   });
 
-  it("propagates a markReplied failure instead of misclassifying a live-sent reply as blocked_pending_advanced_access", async () => {
+  it("propagates a markReplied failure instead of misclassifying a live-sent reply as failed", async () => {
     const deps = baseDeps();
     deps.repo.listPending.mockResolvedValue([{ id: "c1", source: "manual", postUrl: "u1", postTextSnapshot: "s1", status: "new" }]);
     deps.threads.resolvePostId.mockResolvedValue("1");
     deps.anthropic.screenAndDraft.mockResolvedValue({ relevant: true, appSlug: "quirky", replyText: "built Quirky with Claude" });
-    deps.threads.publishReply.mockResolvedValue({ postId: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" });
+    deps.socialApi.publishReply.mockResolvedValue({ postId: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" });
     deps.repo.markReplied.mockRejectedValue(new Error("D1 write failed"));
 
     await expect(runDailyEngagement(deps)).rejects.toThrow("D1 write failed");
-    expect(deps.repo.markStatus).not.toHaveBeenCalledWith("c1", "blocked_pending_advanced_access", expect.anything());
+    expect(deps.repo.markStatus).not.toHaveBeenCalledWith("c1", "failed", expect.anything());
   });
 });
 
@@ -150,7 +151,7 @@ describe("runDailyEngagement reply-text validation", () => {
 
     const result = await runDailyEngagement(deps);
 
-    expect(deps.threads.publishReply).not.toHaveBeenCalled();
+    expect(deps.socialApi.publishReply).not.toHaveBeenCalled();
     expect(deps.repo.markStatus).toHaveBeenCalledWith("c1", "skipped_not_relevant", expect.any(String));
     expect(result).toEqual({ ran: true, sent: false, reason: "no_relevant_candidate" });
   });
@@ -163,7 +164,7 @@ describe("runDailyEngagement reply-text validation", () => {
 
     const result = await runDailyEngagement(deps);
 
-    expect(deps.threads.publishReply).not.toHaveBeenCalled();
+    expect(deps.socialApi.publishReply).not.toHaveBeenCalled();
     expect(deps.repo.markStatus).toHaveBeenCalledWith("c1", "skipped_not_relevant", expect.any(String));
     expect(result).toEqual({ ran: true, sent: false, reason: "no_relevant_candidate" });
   });
@@ -176,7 +177,7 @@ describe("runDailyEngagement reply-text validation", () => {
 
     await runDailyEngagement(deps);
 
-    expect(deps.threads.publishReply).not.toHaveBeenCalled();
+    expect(deps.socialApi.publishReply).not.toHaveBeenCalled();
     expect(deps.repo.markStatus).toHaveBeenCalledWith("c1", "skipped_not_relevant", expect.any(String));
   });
 
@@ -188,7 +189,7 @@ describe("runDailyEngagement reply-text validation", () => {
 
     await runDailyEngagement(deps);
 
-    expect(deps.threads.publishReply).not.toHaveBeenCalled();
+    expect(deps.socialApi.publishReply).not.toHaveBeenCalled();
     expect(deps.repo.markStatus).toHaveBeenCalledWith("c1", "skipped_not_relevant", expect.any(String));
   });
 });
@@ -202,7 +203,7 @@ describe("runDailyEngagement resolvePostId failure handling", () => {
     ]);
     deps.threads.resolvePostId.mockRejectedValueOnce(new Error("Threads app configuration is incomplete")).mockResolvedValueOnce("2");
     deps.anthropic.screenAndDraft.mockResolvedValue({ relevant: true, appSlug: "quirky", replyText: "built Quirky with Claude" });
-    deps.threads.publishReply.mockResolvedValue({ postId: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" });
+    deps.socialApi.publishReply.mockResolvedValue({ postId: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" });
 
     const result = await runDailyEngagement(deps);
 

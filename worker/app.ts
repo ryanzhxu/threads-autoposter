@@ -11,6 +11,7 @@ import { pollAllTrafficSources } from "./traffic/poll.js";
 import { LinkRepository, handleShortLinkRedirect } from "./links.js";
 import { D1EngagementRepository } from "./engagement/repository.js";
 import { AnthropicEngagementClient } from "./engagement/anthropic.js";
+import { SocialApiClient } from "./engagement/socialapi.js";
 import { runDailyEngagement } from "./engagement/run.js";
 import type { Env, MessageBatch } from "./types.js";
 
@@ -94,6 +95,7 @@ export class WorkerApp {
   private readonly threads;
   private readonly engagementRepo;
   private readonly anthropic;
+  private readonly socialApi;
 
   constructor(private readonly env: Env) {
     this.drafts = new D1DraftRepository(env.DB);
@@ -103,6 +105,7 @@ export class WorkerApp {
     this.threads = new WorkerThreadsClient(env);
     this.engagementRepo = new D1EngagementRepository(env.DB);
     this.anthropic = new AnthropicEngagementClient(env);
+    this.socialApi = new SocialApiClient(env);
   }
 
   private async enqueueJob(draft: Draft, mode: "manual" | "scheduled", scheduleId?: string | null, scheduledFor?: string | null): Promise<string> {
@@ -355,7 +358,7 @@ export class WorkerApp {
     try {
       const result = await runDailyEngagement({
         settings: this.settings, repo: this.engagementRepo, anthropic: this.anthropic,
-        threads: this.threads, products: new TrafficRepository(this.env.DB), nowIso
+        threads: this.threads, socialApi: this.socialApi, products: new TrafficRepository(this.env.DB), nowIso
       });
       // Operational visibility only - these two keys are deliberately not part of
       // the typed AppSettings interface. Same app_settings key/value table and
@@ -750,6 +753,7 @@ export class WorkerApp {
         lastRunAt,
         lastRunReason,
         hasAnthropicEnv: Boolean(this.env.ANTHROPIC_API_KEY),
+        hasSocialApiEnv: this.socialApi.configured,
         flash: url.searchParams.get("flash") ?? undefined
       }));
     }

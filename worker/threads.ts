@@ -241,26 +241,4 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
     if (!postId) throw providerError(response.status, JSON.stringify(data), "/oembed");
     return postId;
   }
-
-  /**
-   * Reply to a stranger's post. Unlike publishThread, there is no chain of our own
-   * segments to walk - one container, one publish, reusing publishContainer so the
-   * container-not-settled retry stays in one place.
-   */
-  async publishReply(accessToken: string, replyToId: string, text: string): Promise<{ postId: string; permalink: string }> {
-    const createBody = new URLSearchParams({ media_type: "TEXT", text, reply_to_id: replyToId, access_token: accessToken });
-    const createResponse = await this.fetcher(`${this.env.THREADS_API_BASE_URL}/me/threads`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: createBody });
-    if (!createResponse.ok) throw providerError(createResponse.status, await createResponse.text(), "/me/threads");
-    const createData = await json(createResponse);
-    const containerId = String(createData.id ?? "");
-    if (!containerId) throw new Error("Threads container creation did not return an id");
-    const postId = await this.publishContainer(accessToken, containerId);
-    const detailUrl = new URL(`${this.env.THREADS_API_BASE_URL}/${postId}`);
-    detailUrl.searchParams.set("fields", "id,permalink");
-    detailUrl.searchParams.set("access_token", accessToken);
-    const detailResponse = await this.fetcher(detailUrl, { method: "GET" });
-    if (!detailResponse.ok) return { postId, permalink: "" };
-    const details = await json(detailResponse);
-    return { postId, permalink: String(details.permalink ?? "") };
-  }
 }
