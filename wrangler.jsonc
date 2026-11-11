@@ -21,7 +21,7 @@
     "THREADS_SCOPES": "threads_basic,threads_content_publish,threads_manage_replies",
     "THREADS_API_BASE_URL": "https://graph.threads.net",
     "THREADS_AUTH_BASE_URL": "https://threads.net/oauth/authorize",
-    "GEMINI_MODEL": "gemini-2.5-flash",
+    "GEMINI_MODEL": "gemini-3.6-flash",
     "GEMINI_API_BASE_URL": "https://generativelanguage.googleapis.com/v1beta"
   },
   "d1_databases": [
