@@ -439,6 +439,21 @@ describe("editing through the legacy draft editor preserves composer linkage", (
   });
 });
 
+describe("POST /engagement/submit", () => {
+  it("rejects a non-threads.com/threads.net URL with a friendly flash and creates no candidate row", async () => {
+    const w = newWorker();
+    const res = await w.postForm("/engagement/submit", { postUrl: "https://example.com/not-a-post" });
+
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location") ?? "";
+    expect(location).toContain("/engagement?flash=");
+    expect(decodeURIComponent(location)).toContain("doesn't look like a threads.com/threads.net post URL");
+
+    const row = await w.db.prepare("SELECT COUNT(*) AS c FROM engagement_candidates").first<{ c: number }>();
+    expect(row?.c).toBe(0);
+  });
+});
+
 describe("POST /settings preserves engagementEnabled", () => {
   it("does not reset engagementEnabled to false when saving the main settings form", async () => {
     const w = newWorker();
