@@ -12,7 +12,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   callToAction: "Invite readers to reply or visit the site for the deeper take.",
   signature: "",
   postingGoals: "Grow authority, start conversations, and drive qualified clicks.",
-  dryRunMode: true
+  dryRunMode: true,
+  engagementEnabled: true
 };
 
 function mapDraft(row: Record<string, unknown>): Draft {
@@ -172,13 +173,14 @@ export class D1SettingsRepository implements AsyncSettingsRepository {
     const settings = { ...DEFAULT_SETTINGS, dryRunMode: this.defaultDryRun };
     for (const row of result.results) {
       if (row.key === "dryRunMode") settings.dryRunMode = row.value === "true";
+      else if (row.key === "engagementEnabled") settings.engagementEnabled = row.value === "true";
       else if (row.key in settings) (settings as unknown as Record<string, string>)[row.key] = row.value;
     }
     return settings;
   }
 
   async saveSettings(input: AppSettings): Promise<void> {
-    const entries = Object.entries({ ...input, dryRunMode: input.dryRunMode ? "true" : "false" });
+    const entries = Object.entries({ ...input, dryRunMode: input.dryRunMode ? "true" : "false", engagementEnabled: input.engagementEnabled ? "true" : "false" });
     await this.db.batch(entries.map(([key, value]) => this.db.prepare(`INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`).bind(key, value)));
   }
 

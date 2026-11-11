@@ -44,10 +44,13 @@ export interface Env {
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
   GEMINI_API_BASE_URL?: string;
+  ANTHROPIC_API_KEY?: string;
+  ANTHROPIC_MODEL?: string;
 }
 
 export interface ScheduledController {
   scheduledTime: number;
+  cron: string;
 }
 
 export interface ExecutionContext {

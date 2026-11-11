@@ -1,6 +1,7 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
 import { renderComposePage } from "../src/views/compose.js";
 import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
+import { renderEngagementPage } from "../src/views/engagement.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
 import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
@@ -8,6 +9,9 @@ import { WorkerThreadsClient } from "./threads.js";
 import { TrafficRepository } from "./traffic/repository.js";
 import { pollAllTrafficSources } from "./traffic/poll.js";
 import { LinkRepository, handleShortLinkRedirect } from "./links.js";
+import { D1EngagementRepository } from "./engagement/repository.js";
+import { AnthropicEngagementClient } from "./engagement/anthropic.js";
+import { runDailyEngagement } from "./engagement/run.js";
 import type { Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
@@ -39,7 +43,11 @@ function appSettingsFromForm(input: URLSearchParams): AppSettings {
   return {
     brandName: input.get("brandName") ?? "Your Brand", brandVoice: input.get("brandVoice") ?? "", defaultAudience: input.get("defaultAudience") ?? "",
     defaultTone: input.get("defaultTone") ?? "", websiteUrl: input.get("websiteUrl") ?? "", callToAction: input.get("callToAction") ?? "",
-    signature: input.get("signature") ?? "", postingGoals: input.get("postingGoals") ?? "", dryRunMode: input.has("dryRunMode")
+    signature: input.get("signature") ?? "", postingGoals: input.get("postingGoals") ?? "", dryRunMode: input.has("dryRunMode"),
+    // Placeholder only — the main settings form has no engagementEnabled checkbox.
+    // POST /settings below overrides this with the current persisted value so
+    // saving this form never flips engagement on/off as a side effect.
+    engagementEnabled: false
   };
 }
 
@@ -84,6 +92,8 @@ export class WorkerApp {
   private readonly settings;
   private readonly jobs;
   private readonly threads;
+  private readonly engagementRepo;
+  private readonly anthropic;
 
   constructor(private readonly env: Env) {
     this.drafts = new D1DraftRepository(env.DB);
@@ -91,6 +101,8 @@ export class WorkerApp {
     this.settings = new D1SettingsRepository(env.DB, env.DRY_RUN_MODE !== "false");
     this.jobs = new D1PublishJobRepository(env.DB);
     this.threads = new WorkerThreadsClient(env);
+    this.engagementRepo = new D1EngagementRepository(env.DB);
+    this.anthropic = new AnthropicEngagementClient(env);
   }
 
   private async enqueueJob(draft: Draft, mode: "manual" | "scheduled", scheduleId?: string | null, scheduledFor?: string | null): Promise<string> {
@@ -336,6 +348,29 @@ export class WorkerApp {
       await pollAllTrafficSources({ repo: new TrafficRepository(this.env.DB), env: this.env });
     } catch (error) {
       console.error("traffic poll failed", error);
+    }
+  }
+
+  async scheduledEngagement(nowIso: string): Promise<void> {
+    try {
+      const result = await runDailyEngagement({
+        settings: this.settings, repo: this.engagementRepo, anthropic: this.anthropic,
+        threads: this.threads, products: new TrafficRepository(this.env.DB), nowIso
+      });
+      // Operational visibility only - these two keys are deliberately not part of
+      // the typed AppSettings interface. Same app_settings key/value table and
+      // upsert shape D1SettingsRepository.saveSettings already uses.
+      const reason = result.sent ? "sent" : (result.reason ?? "unknown");
+      await this.env.DB.prepare(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at"
+      ).bind("engagementLastRunAt", nowIso).run();
+      await this.env.DB.prepare(
+        "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at"
+      ).bind("engagementLastRunReason", reason).run();
+    } catch (error) {
+      // Same discipline as every other scheduled() step: a fault here must
+      // never take down the rest of the cron dispatch.
+      console.error("daily engagement run failed", error);
     }
   }
 
@@ -698,6 +733,42 @@ export class WorkerApp {
       return html(renderSettingsPage({ appName, settings: await settings.getSettings(), connectionLabel: connection?.accountName || connection?.accountId || "Not connected", hasThreadsEnv: Boolean(this.env.THREADS_APP_ID && this.env.THREADS_APP_SECRET && this.env.THREADS_REDIRECT_URI), hasGeminiEnv: Boolean(this.env.GEMINI_API_KEY), flash: url.searchParams.get("flash") ?? undefined }));
     }
 
+    if (request.method === "GET" && path === "/engagement") {
+      const current = await settings.getSettings();
+      // Same app_settings key/value table scheduledEngagement writes to - read
+      // directly rather than through the typed settings repository, since these
+      // two keys are deliberately not part of the AppSettings interface.
+      const lastRun = await this.env.DB.prepare(
+        "SELECT key, value FROM app_settings WHERE key IN ('engagementLastRunAt', 'engagementLastRunReason')"
+      ).all<{ key: string; value: string }>();
+      const lastRunAt = lastRun.results?.find((row) => row.key === "engagementLastRunAt")?.value ?? null;
+      const lastRunReason = lastRun.results?.find((row) => row.key === "engagementLastRunReason")?.value ?? null;
+      return html(renderEngagementPage({
+        appName,
+        candidates: await this.engagementRepo.listRecent(30),
+        engagementEnabled: current.engagementEnabled,
+        lastRunAt,
+        lastRunReason,
+        hasAnthropicEnv: Boolean(this.env.ANTHROPIC_API_KEY),
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
+    }
+    if (request.method === "POST" && path === "/engagement/submit") {
+      const input = await form(request);
+      const postUrl = (input.get("postUrl") ?? "").trim();
+      if (!/^https:\/\/www\.threads\.(com|net)\//.test(postUrl)) {
+        return redirect(`/engagement?flash=${encodeURIComponent("That doesn't look like a threads.com/threads.net post URL.")}`);
+      }
+      const created = await this.engagementRepo.createCandidateIfNew({ source: "manual", postUrl, discoveredAt: new Date().toISOString() });
+      return redirect(`/engagement?flash=${encodeURIComponent(created ? "Added. It takes priority over search results tomorrow." : "Already tracked.")}`);
+    }
+    if (request.method === "POST" && path === "/engagement/toggle") {
+      const input = await form(request);
+      const current = await settings.getSettings();
+      await settings.saveSettings({ ...current, engagementEnabled: input.has("engagementEnabled") });
+      return redirect("/engagement?flash=Saved.");
+    }
+
     if (request.method === "POST" && path === "/drafts/save") {
       const input = await form(request);
       const draft = await drafts.saveDraft({ id: input.get("id") || undefined, title: input.get("title") ?? "", prompt: input.get("prompt") ?? "", body: input.get("body") ?? "", hashtags: input.get("hashtags") ?? "", sourceUrl: input.get("sourceUrl") ?? "", audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "", status: (input.get("body") ?? "").trim() ? "ready" : "draft" });
@@ -744,7 +815,14 @@ export class WorkerApp {
     }
     const scheduleDelete = path.match(/^\/schedules\/([^/]+)\/delete$/);
     if (request.method === "POST" && scheduleDelete) { await schedules.deleteSchedule(scheduleDelete[1]); return redirect("/schedules?flash=Schedule%20deleted."); }
-    if (request.method === "POST" && path === "/settings") { await settings.saveSettings(appSettingsFromForm(await form(request))); return redirect("/settings?flash=Settings%20saved."); }
+    if (request.method === "POST" && path === "/settings") {
+      // The main settings form has no engagementEnabled checkbox (that lives on
+      // /engagement). Read the current value and keep it, so saving this form
+      // never silently flips engagement on/off as a side effect.
+      const current = await settings.getSettings();
+      await settings.saveSettings({ ...appSettingsFromForm(await form(request)), engagementEnabled: current.engagementEnabled });
+      return redirect("/settings?flash=Settings%20saved.");
+    }
 
     if (request.method === "GET" && path === "/auth/threads/start") {
       try {

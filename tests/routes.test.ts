@@ -6,7 +6,7 @@ import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, type TestWorker } from "./helpers/worker.js";
 
-const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/healthz"];
+const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/engagement", "/healthz"];
 
 // Every test builds its worker through this wrapper instead of calling
 // createTestWorker() directly, so its D1 handle (node:sqlite, in-memory) gets
@@ -436,6 +436,50 @@ describe("editing through the legacy draft editor preserves composer linkage", (
     expect(after?.locale).toBe("yue");
     // Editing a draft still revokes its approval - that rule must not weaken.
     expect(after?.approved_at).toBeNull();
+  });
+});
+
+describe("POST /engagement/submit", () => {
+  it("rejects a non-threads.com/threads.net URL with a friendly flash and creates no candidate row", async () => {
+    const w = newWorker();
+    const res = await w.postForm("/engagement/submit", { postUrl: "https://example.com/not-a-post" });
+
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location") ?? "";
+    expect(location).toContain("/engagement?flash=");
+    expect(decodeURIComponent(location)).toContain("doesn't look like a threads.com/threads.net post URL");
+
+    const row = await w.db.prepare("SELECT COUNT(*) AS c FROM engagement_candidates").first<{ c: number }>();
+    expect(row?.c).toBe(0);
+  });
+});
+
+describe("GET /engagement shows last-run state", () => {
+  it("surfaces the timestamp and reason persisted by scheduledEngagement", async () => {
+    const w = newWorker();
+    // No Threads connection exists in this harness, so the run short-circuits
+    // with reason "not_connected" - deterministic, no mocking of Threads/Anthropic needed.
+    const nowIso = "2026-01-15T10:00:00.000Z";
+    await w.app.scheduledEngagement(nowIso);
+
+    const html = await (await w.get("/engagement")).text();
+    expect(html).toContain(nowIso);
+    expect(html).toContain("not_connected");
+  });
+});
+
+describe("POST /settings preserves engagementEnabled", () => {
+  it("does not reset engagementEnabled to false when saving the main settings form", async () => {
+    const w = newWorker();
+    // Turn engagement on via its own route first.
+    await w.postForm("/engagement/toggle", { engagementEnabled: "on" });
+
+    // Saving the unrelated main settings form (no engagementEnabled field at all)
+    // must not flip it back off.
+    await w.postForm("/settings", { brandName: "New Brand Name" });
+
+    const row = await w.db.prepare("SELECT value FROM app_settings WHERE key = 'engagementEnabled'").first<{ value: string }>();
+    expect(row?.value).toBe("true");
   });
 });
 

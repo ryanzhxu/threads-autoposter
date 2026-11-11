@@ -16,8 +16,9 @@ beforeEach(() => {
 describe("TrafficRepository", () => {
   it("lists the seeded product", async () => {
     const products = await repo.listProducts();
-    expect(products.map((p) => p.slug)).toEqual(["quirky"]);
-    expect(products[0].name).toBe("Quirky");
+    expect(products.map((p) => p.slug)).toEqual(["courtly", "neonkeep", "quirky", "vancouverbusmap"]);
+    const quirkyProduct = products.find((p) => p.slug === "quirky");
+    expect(quirkyProduct?.name).toBe("Quirky");
   });
 
   it("finds a product by slug and returns null for an unknown one", async () => {
