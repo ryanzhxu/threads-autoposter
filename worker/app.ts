@@ -8,6 +8,9 @@ import { WorkerThreadsClient } from "./threads.js";
 import { TrafficRepository } from "./traffic/repository.js";
 import { pollAllTrafficSources } from "./traffic/poll.js";
 import { LinkRepository, handleShortLinkRedirect } from "./links.js";
+import { D1EngagementRepository } from "./engagement/repository.js";
+import { AnthropicEngagementClient } from "./engagement/anthropic.js";
+import { runDailyEngagement } from "./engagement/run.js";
 import type { Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
@@ -84,6 +87,8 @@ export class WorkerApp {
   private readonly settings;
   private readonly jobs;
   private readonly threads;
+  private readonly engagementRepo;
+  private readonly anthropic;
 
   constructor(private readonly env: Env) {
     this.drafts = new D1DraftRepository(env.DB);
@@ -91,6 +96,8 @@ export class WorkerApp {
     this.settings = new D1SettingsRepository(env.DB, env.DRY_RUN_MODE !== "false");
     this.jobs = new D1PublishJobRepository(env.DB);
     this.threads = new WorkerThreadsClient(env);
+    this.engagementRepo = new D1EngagementRepository(env.DB);
+    this.anthropic = new AnthropicEngagementClient(env);
   }
 
   private async enqueueJob(draft: Draft, mode: "manual" | "scheduled", scheduleId?: string | null, scheduledFor?: string | null): Promise<string> {
@@ -336,6 +343,19 @@ export class WorkerApp {
       await pollAllTrafficSources({ repo: new TrafficRepository(this.env.DB), env: this.env });
     } catch (error) {
       console.error("traffic poll failed", error);
+    }
+  }
+
+  async scheduledEngagement(nowIso: string): Promise<void> {
+    try {
+      await runDailyEngagement({
+        settings: this.settings, repo: this.engagementRepo, anthropic: this.anthropic,
+        threads: this.threads, products: new TrafficRepository(this.env.DB), nowIso
+      });
+    } catch (error) {
+      // Same discipline as every other scheduled() step: a fault here must
+      // never take down the rest of the cron dispatch.
+      console.error("daily engagement run failed", error);
     }
   }
 
