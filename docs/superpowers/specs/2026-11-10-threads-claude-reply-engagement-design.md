@@ -1,0 +1,222 @@
+# Threads "built with Claude" reply engagement — design
+
+## Intent and why
+
+Ryan wants to grow rxlab's Threads visibility by replying to posts where someone
+explicitly asks "what's the most interesting thing you've built with Claude" —
+not generic "what have you built with AI" posts. Answering a question like that
+is fundamentally different from cold self-promotion: the poster invited exactly
+this kind of reply. Prior research already surfaced this session found that
+hard-sell, uninvited self-promo on Threads reads as spam and can tank an
+account's broader reach (hides, hostility toward performative replies); replying
+to an explicit invitation sidesteps that risk, which is why this specific genre
+was chosen over the broader "AI project" genre first considered.
+
+Discussed and explicitly accepted by Ryan after the risk tradeoffs were laid
+out: this runs fully automatically, with no human approval step before a reply
+is sent, at a pace of one reply per day.
+
+**Known blocker, decision made:** actually sending a reply to a stranger's
+post requires Meta Advanced Access for `threads_content_publish` /
+`threads_manage_replies` — full App Review, weeks, real rejection risk.
+Ryan's call: file that review now, and build the rest of the pipeline in
+parallel so it's ready to go live the moment (if) it's approved, rather than
+waiting idle. See Constraints below for what this changes about staleness
+filtering and the send step.
+
+## Goals
+
+- Once a day, find (or accept a manually supplied) Threads post that genuinely
+  asks what the responder has built with Claude.
+- Draft a short, truthful, first-person reply naming exactly one app Ryan
+  actually built with Claude, picked from an approved pool.
+- Publish that reply automatically under the already-connected `@heyrxlab`
+  Threads account.
+- Keep a visible record of what ran, so this can't silently go quiet for weeks
+  the way the existing publish queue did while stuck in dry-run.
+
+## Non-goals
+
+- Replying to generic "what have you built with AI" / "side project" /
+  "nobody asked you to build" posts that aren't specifically about Claude.
+- Promoting formfill or LedgerLine — excluded on request, not ready to share.
+- A human-approval queue before sending — deliberately skipped; this is meant
+  to run unattended.
+- Applying for Meta's `threads_keyword_search` permission. Discovery works
+  entirely through Claude's own `web_search` tool plus the official `oEmbed`
+  URL→ID lookup, neither of which needs that reviewed permission. (Advanced
+  Access for `threads_content_publish`/`threads_manage_replies` is still
+  required for the send step itself — see Intent above.)
+
+## Anti-goals (failure even if it technically runs)
+
+- Replying to a post that isn't actually asking about Claude-built projects.
+- Replying to the same post twice.
+- Replying to a stale/dead thread — reads as spam/necromancy.
+- Misrepresenting an app (claiming something wasn't built with Claude, or
+  naming formfill/LedgerLine).
+- Running silently wrong (erroring or finding nothing) for days without anyone
+  noticing — the same failure mode as the dry-run-stuck queue this session
+  already found and fixed.
+
+## Constraints established this session (don't re-derive)
+
+- **Advanced Access is the real gate, not `threads_keyword_search`.**
+  Confirmed via a builder-check review pass: replying to a post that belongs
+  to anyone other than the connected account or an app Tester requires
+  **Advanced Access** for `threads_content_publish` / `threads_manage_replies`
+  — full Meta App Review (business verification, screencast, privacy policy,
+  2–6+ weeks, real rejection risk for this exact use case). This applies
+  regardless of how the post was discovered — switching discovery away from
+  `threads_keyword_search` (also gated, also avoided) does not avoid this.
+  **Ryan's decision: apply for Advanced Access now, and build the rest of the
+  pipeline in parallel so it's ready the moment it's approved.** Filing the
+  actual Meta App Review submission (business verification, screencast,
+  privacy policy URL) is a manual action outside this repo, same pattern as
+  the account-rebrand step in the Instagram automation doc — not something
+  the builder can automate.
+- Reading an arbitrary stranger's post by ID (`GET /{id}?fields=timestamp,...`)
+  hits the *same* Advanced Access wall — there is no permission-free way to
+  read a stranger's post metadata before Advanced Access is granted.
+- A public Threads post URL resolves to its numeric post ID via Meta's
+  official `oEmbed` endpoint — but oEmbed specifically needs an **app-level**
+  access token, not the per-connection user token `publishThread` uses. The
+  shorthand form `TH|<APP_ID>|<APP_SECRET>` works with no extra API call;
+  `THREADS_APP_ID`/`THREADS_APP_SECRET` already exist as secrets (used today
+  for the OAuth connect flow), so no new secret is needed for this, just new
+  code to build that token form. oEmbed's own response schema doesn't carry a
+  post timestamp (standard fields: `html`, `author_name`, etc.) — see below
+  for what this means for staleness.
+- Discovery should use **Anthropic's own server-side `web_search` tool**
+  (current version as of this session: `web_search_20260318`), attached to a
+  normal Claude Messages API call — not a separate third-party search
+  provider. This runs on Anthropic's infrastructure and is billed per-search
+  plus tokens; it directly fits "use my Claude API credits" and avoids
+  standing up a whole separate integration (Google/Brave/SerpAPI etc.) for a
+  feature that already needs a Claude API call for drafting.
+- Connected account is `@heyrxlab` (id `28044891891844202`) — the same
+  account used for scheduled posts. `dryRunMode` was confirmed off this
+  session after being stuck on for ~7 weeks.
+- Approved app pool (built with Claude, OK to share): Quirky, MapleBenefits,
+  Vancouver Bus Map, Courtly, Neon Keep, Personality. Excluded: formfill,
+  LedgerLine.
+- Pace: **1 reply/day**, fully automatic — explicit, risk-aware choice.
+- Drafting must go through the Claude/Anthropic API specifically (Ryan's own
+  API credits) — not the existing Gemini-based `generateDraft()` path, which
+  stays untouched.
+- The `products` D1 table today only has rows for Quirky, MapleBenefits, and
+  Personality — Vancouver Bus Map, Courtly, and Neon Keep still need seeding.
+
+## Decided design
+
+### Discovery
+
+- A new, separate daily cron step (distinct from the existing per-minute
+  publish-queue cron) makes one Claude Messages API call with the
+  `web_search` server tool enabled, targeting specifically "what's the most
+  interesting/coolest thing you've built with Claude"-style posts on
+  threads.net/threads.com — not generic AI-building posts.
+- Ryan can also drop in a post URL by hand at any time; manual submissions are
+  treated as higher-confidence candidates than search results.
+- Every candidate, manual or searched, is recorded in a new D1 table *before*
+  anything is sent, so there's always an audit trail even if nothing gets
+  published that day.
+
+### Filtering, before anything is sent
+
+- Resolve the candidate URL via the app-level-token `oEmbed` call to confirm
+  it's still public and to get the numeric post ID needed for `reply_to_id`.
+- Skip anything already recorded (dedup — never reply to the same post twice).
+- **Staleness is currently unverifiable, not just "my call" at 72 hours as
+  first drafted.** Reading a stranger's post timestamp requires the same
+  Advanced Access this whole feature is waiting on, and oEmbed doesn't return
+  one. Until Advanced Access is granted, fall back to trusting the search
+  result's own apparent recency (Claude's `web_search` tool surfaces results
+  with implicit freshness ranking; the drafting prompt can also ask Claude to
+  flag if a post reads as old/dead from its content, e.g. heavy unrelated
+  reply-chain drift). Revisit with real timestamps once Advanced Access is
+  live and the by-ID read becomes usable.
+- Among a day's eligible candidates, manual submissions win over
+  auto-discovered ones.
+
+### Relevance + drafting
+
+- One Claude (Anthropic) API call per eligible candidate (not strictly "one
+  call total per day" — the 1-reply/day cap is on *sends*, not on how many
+  candidates get screened): given the candidate post's text and the approved
+  app pool (name, one-line positioning, URL — pulled from `products`), the
+  same call judges whether the post genuinely asks about Claude-built
+  projects and, only if so, drafts one short, first-person, truthful reply
+  naming exactly one fitting app. **My call**, since this is the design's
+  top-listed anti-goal and a weak filter there is worse than an extra API
+  call.
+- **My call:** let Claude pick the best-fitting app from the pool per post
+  rather than a fixed rotation — the pool is small and match quality matters
+  more than even distribution. Ryan can override this.
+- Requires a new `ANTHROPIC_API_KEY` secret/binding, separate from the
+  existing `GEMINI_API_KEY` used by the unrelated draft-generation feature.
+
+### Sending
+
+- Publish through the existing Threads client pattern, via a new method
+  alongside `publishThread` (a single `TEXT` reply with `reply_to_id` pointed
+  at someone else's post, not a self-reply chain) — under the current
+  `@heyrxlab` connection, no human approval step, matching the agreed pace of
+  one per day.
+- **Until Advanced Access is granted, every send attempt is expected to fail
+  with a Meta permission error** (the target isn't the connected account or a
+  Tester). That failure is caught and recorded as its own status
+  (`blocked_pending_advanced_access`), the same way `blocked_publishes`
+  already records a distinct blocked state elsewhere in this app — not as a
+  generic `failed`. This means no separate "is Advanced Access live yet?"
+  flag is needed: the pipeline runs for real every day, logs what it would
+  have sent, and starts actually sending the moment Meta approves the review,
+  with zero code change required at that point.
+
+### Operational safety switch
+
+- **My call:** this feature gets its own enable/disable flag, independent of
+  the existing `dryRunMode` used by the scheduled-post queue. Given this
+  session already found that toggle silently stuck on for ~7 weeks, coupling
+  two unrelated features to one switch risks the same failure mode spreading
+  — flipping one off for an unrelated reason would silently kill the other.
+  Defaults enabled, per Ryan's "make it automated" direction, and is surfaced
+  clearly on the status view below so it can't go quiet unnoticed.
+
+### Data model (new)
+
+- A new table (name TBD by the builder, e.g. `engagement_candidates`) with:
+  id, source (`search` | `manual`), post_url, resolved_post_id,
+  post_text_snapshot, discovered_at, status
+  (`new` | `skipped_not_relevant` | `skipped_duplicate` |
+  `blocked_pending_advanced_access` | `replied` | `failed`),
+  replied_app_slug, reply_text, provider_reply_id, replied_at, error_message.
+- Seed the three missing `products` rows (Vancouver Bus Map, Courtly, Neon
+  Keep) so the drafting step has real positioning/URL data for all six apps.
+
+### Operational visibility
+
+- **My call:** a simple status view (reusing the existing worklist pattern)
+  showing recent days — what was found, what was sent, what was blocked
+  pending Advanced Access, what was skipped and why, plus the enable/disable
+  switch above — so this can't silently go quiet the way the publish queue
+  did.
+- A small form on that same page for Ryan's manual URL submissions, rather
+  than a separate page or a raw D1 insert — consistent with the existing
+  composer-style forms already in this app. **My call**, low-stakes either
+  way.
+
+## What's left to the builder
+
+- Exact wording/tone of the Claude drafting + relevance-screening prompt.
+- Exact `web_search` tool query phrasing/rotation, to avoid the same stale
+  results surfacing daily.
+- Whether the daily step is its own Worker Cron Trigger or folded into the
+  existing per-minute `scheduled()` handler with a once-a-day guard.
+- Exact new table name and any indices.
+- Exact shape of the `oEmbed` app-token call (endpoint path, field list) and
+  the new reply-publish method's signature.
+- Filing the actual Meta App Review submission for Advanced Access
+  (business verification, screencast, privacy policy URL) is on Ryan,
+  outside this repo and outside what a builder agent can do — same pattern
+  as the account-rebrand step in the Instagram automation doc.
