@@ -91,4 +91,5 @@ export interface AppSettings {
   signature: string;
   postingGoals: string;
   dryRunMode: boolean;
+  engagementEnabled: boolean;
 }
