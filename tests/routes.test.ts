@@ -468,6 +468,33 @@ describe("GET /engagement shows last-run state", () => {
   });
 });
 
+describe("maybeRunDailyEngagement", () => {
+  // Cloudflare's Workers Free plan caps cron triggers at 5 per ACCOUNT (shared
+  // across every Worker, not just this one) - adding a second trigger just for
+  // engagement hit that cap in production. Folding the daily check into the
+  // existing per-minute cron, gated by a rolling 24h check, avoids needing a
+  // second trigger at all - same pattern this file already uses for
+  // checkGeoSignals.
+  it("runs on the first call and skips a second call within 24h", async () => {
+    const w = newWorker();
+    await w.app.maybeRunDailyEngagement("2026-01-15T10:00:00.000Z");
+    const first = await w.db.prepare("SELECT value FROM app_settings WHERE key='engagementLastRunAt'").first<{ value: string }>();
+    expect(first?.value).toBe("2026-01-15T10:00:00.000Z");
+
+    await w.app.maybeRunDailyEngagement("2026-01-15T20:00:00.000Z"); // 10h later, within 24h
+    const second = await w.db.prepare("SELECT value FROM app_settings WHERE key='engagementLastRunAt'").first<{ value: string }>();
+    expect(second?.value).toBe("2026-01-15T10:00:00.000Z"); // unchanged - second call was a no-op
+  });
+
+  it("runs again once at least 24h have passed", async () => {
+    const w = newWorker();
+    await w.app.maybeRunDailyEngagement("2026-01-15T10:00:00.000Z");
+    await w.app.maybeRunDailyEngagement("2026-01-16T11:00:00.000Z"); // 25h later
+    const row = await w.db.prepare("SELECT value FROM app_settings WHERE key='engagementLastRunAt'").first<{ value: string }>();
+    expect(row?.value).toBe("2026-01-16T11:00:00.000Z");
+  });
+});
+
 describe("POST /settings preserves engagementEnabled", () => {
   it("does not reset engagementEnabled to false when saving the main settings form", async () => {
     const w = newWorker();

@@ -53,7 +53,6 @@ export interface Env {
 
 export interface ScheduledController {
   scheduledTime: number;
-  cron: string;
 }
 
 export interface ExecutionContext {

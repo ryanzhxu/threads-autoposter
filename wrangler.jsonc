@@ -22,7 +22,8 @@
     "THREADS_API_BASE_URL": "https://graph.threads.net",
     "THREADS_AUTH_BASE_URL": "https://threads.net/oauth/authorize",
     "GEMINI_MODEL": "gemini-3.6-flash",
-    "GEMINI_API_BASE_URL": "https://generativelanguage.googleapis.com/v1beta"
+    "GEMINI_API_BASE_URL": "https://generativelanguage.googleapis.com/v1beta",
+    "SOCIALAPI_ACCOUNT_ID": "acc_01M765ZHBGA832HPZFYMB2FVDD"
   },
   "d1_databases": [
     {
@@ -47,6 +48,6 @@
     ]
   },
   "triggers": {
-    "crons": ["* * * * *", "0 17 * * *"]
+    "crons": ["* * * * *"]
   }
 }

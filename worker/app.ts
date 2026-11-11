@@ -345,12 +345,31 @@ export class WorkerApp {
       console.warn("scheduled publish blocked, needs approval", scheduleResult.blocked);
     }
     await this.checkGeoSignals();
+    await this.maybeRunDailyEngagement(nowIso);
     // Traffic polling is last and self-isolating. A poller fault must never
     // delay or skip the publish path above it.
     try {
       await pollAllTrafficSources({ repo: new TrafficRepository(this.env.DB), env: this.env });
     } catch (error) {
       console.error("traffic poll failed", error);
+    }
+  }
+
+  /**
+   * Cloudflare's Workers Free plan caps cron triggers at 5 per account, shared
+   * across every Worker on the account, not just this one - that cap was
+   * already hit, so engagement cannot get its own Cron Trigger. Folding the
+   * daily check into the existing per-minute cron instead, gated by the same
+   * rolling-24h pattern checkGeoSignals already uses, avoids needing a second
+   * trigger at all.
+   */
+  async maybeRunDailyEngagement(nowIso: string): Promise<void> {
+    try {
+      const last = await this.env.DB.prepare("SELECT value FROM app_settings WHERE key = 'engagementLastRunAt'").first<{ value: string }>();
+      if (last && Date.parse(nowIso) - Date.parse(last.value) < 24 * 60 * 60 * 1000) return;
+      await this.scheduledEngagement(nowIso);
+    } catch (error) {
+      console.error("daily engagement gate failed", error);
     }
   }
 
