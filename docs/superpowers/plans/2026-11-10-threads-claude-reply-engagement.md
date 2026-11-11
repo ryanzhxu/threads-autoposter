@@ -546,7 +546,7 @@ describe("runDailyEngagement candidate handling", () => {
 
 - [ ] **Step 5: Implement discovery recording and the app-pool filter**
 
-Extend `runDailyEngagement`: call `anthropic.discoverCandidates()`, record each result via `repo.createCandidateIfNew({ source: "search", ... })` (ignore the `null` return for an already-known URL); then read `repo.listPending()`; for the app pool passed to `screenAndDraft`, filter `products.listProducts()` down to `p => ENGAGEMENT_APP_SLUGS.includes(p.slug)` — never pass the raw unfiltered list.
+Extend `runDailyEngagement`: call `anthropic.discoverCandidates()`, record each result via `repo.createCandidateIfNew({ source: "search", postUrl: discovered.postUrl, postTextSnapshot: discovered.snippet, discoveredAt: nowIso })` (ignore the `null` return for an already-known URL); then read `repo.listPending()`; for the app pool passed to `screenAndDraft`, filter `products.listProducts()` down to `p => ENGAGEMENT_APP_SLUGS.includes(p.slug)` — never pass the raw unfiltered list. When calling `screenAndDraft` for a pending candidate, pass `postText: candidate.postTextSnapshot`.
 
 Run: `npx vitest run tests/engagement-run.test.ts` — expect all four tests so far PASS.
 
