@@ -9,6 +9,9 @@ function engagementStatusPill(status: EngagementCandidate["status"]): string {
 export function renderEngagementPage(input: {
   candidates: EngagementCandidate[];
   engagementEnabled: boolean;
+  lastRunAt?: string | null;
+  lastRunReason?: string | null;
+  hasAnthropicEnv: boolean;
   flash?: string;
   appName?: string;
 }): string {
@@ -18,6 +21,8 @@ export function renderEngagementPage(input: {
     appName: input.appName,
     flash: input.flash,
     body: `
+      <p class="muted">Last ran: ${escapeHtml(input.lastRunAt ?? "never")} — ${escapeHtml(input.lastRunReason ?? "no result recorded")}</p>
+      <p class="muted"><strong>Anthropic:</strong> ${input.hasAnthropicEnv ? "configured" : "missing"}</p>
       <section class="grid two">
         <article class="card">
           <h2>Engagement switch</h2>

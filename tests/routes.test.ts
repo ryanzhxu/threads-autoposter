@@ -454,6 +454,20 @@ describe("POST /engagement/submit", () => {
   });
 });
 
+describe("GET /engagement shows last-run state", () => {
+  it("surfaces the timestamp and reason persisted by scheduledEngagement", async () => {
+    const w = newWorker();
+    // No Threads connection exists in this harness, so the run short-circuits
+    // with reason "not_connected" - deterministic, no mocking of Threads/Anthropic needed.
+    const nowIso = "2026-01-15T10:00:00.000Z";
+    await w.app.scheduledEngagement(nowIso);
+
+    const html = await (await w.get("/engagement")).text();
+    expect(html).toContain(nowIso);
+    expect(html).toContain("not_connected");
+  });
+});
+
 describe("POST /settings preserves engagementEnabled", () => {
   it("does not reset engagementEnabled to false when saving the main settings form", async () => {
     const w = newWorker();

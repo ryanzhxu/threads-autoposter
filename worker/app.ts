@@ -735,7 +735,23 @@ export class WorkerApp {
 
     if (request.method === "GET" && path === "/engagement") {
       const current = await settings.getSettings();
-      return html(renderEngagementPage({ appName, candidates: await this.engagementRepo.listRecent(30), engagementEnabled: current.engagementEnabled, flash: url.searchParams.get("flash") ?? undefined }));
+      // Same app_settings key/value table scheduledEngagement writes to - read
+      // directly rather than through the typed settings repository, since these
+      // two keys are deliberately not part of the AppSettings interface.
+      const lastRun = await this.env.DB.prepare(
+        "SELECT key, value FROM app_settings WHERE key IN ('engagementLastRunAt', 'engagementLastRunReason')"
+      ).all<{ key: string; value: string }>();
+      const lastRunAt = lastRun.results?.find((row) => row.key === "engagementLastRunAt")?.value ?? null;
+      const lastRunReason = lastRun.results?.find((row) => row.key === "engagementLastRunReason")?.value ?? null;
+      return html(renderEngagementPage({
+        appName,
+        candidates: await this.engagementRepo.listRecent(30),
+        engagementEnabled: current.engagementEnabled,
+        lastRunAt,
+        lastRunReason,
+        hasAnthropicEnv: Boolean(this.env.ANTHROPIC_API_KEY),
+        flash: url.searchParams.get("flash") ?? undefined
+      }));
     }
     if (request.method === "POST" && path === "/engagement/submit") {
       const input = await form(request);
