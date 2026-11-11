@@ -55,20 +55,22 @@ export async function runDailyEngagement(deps: {
       continue;
     }
 
+    let published: { postId: string; permalink: string };
     try {
-      const published = await deps.threads.publishReply(connection.accessToken, resolvedId, screened.replyText ?? "");
-      await deps.repo.markReplied(candidate.id, {
-        repliedAppSlug: screened.appSlug ?? "",
-        replyText: screened.replyText ?? "",
-        providerReplyId: published.postId,
-        repliedAt: deps.nowIso
-      });
-      return { ran: true, sent: true };
+      published = await deps.threads.publishReply(connection.accessToken, resolvedId, screened.replyText ?? "");
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await deps.repo.markStatus(candidate.id, "blocked_pending_advanced_access", message);
       return { ran: true, sent: false, reason: "blocked_pending_advanced_access" };
     }
+
+    await deps.repo.markReplied(candidate.id, {
+      repliedAppSlug: screened.appSlug ?? "",
+      replyText: screened.replyText ?? "",
+      providerReplyId: published.postId,
+      repliedAt: deps.nowIso
+    });
+    return { ran: true, sent: true };
   }
 
   return { ran: true, sent: false, reason: "no_relevant_candidate" };

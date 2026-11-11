@@ -102,4 +102,16 @@ describe("runDailyEngagement sending", () => {
     expect(result).toEqual({ ran: true, sent: false, reason: "blocked_pending_advanced_access" });
     expect(deps.repo.markStatus).toHaveBeenCalledWith("c1", "blocked_pending_advanced_access", expect.stringContaining("permission denied"));
   });
+
+  it("propagates a markReplied failure instead of misclassifying a live-sent reply as blocked_pending_advanced_access", async () => {
+    const deps = baseDeps();
+    deps.repo.listPending.mockResolvedValue([{ id: "c1", source: "manual", postUrl: "u1", postTextSnapshot: "s1", status: "new" }]);
+    deps.threads.resolvePostId.mockResolvedValue("1");
+    deps.anthropic.screenAndDraft.mockResolvedValue({ relevant: true, appSlug: "quirky", replyText: "built Quirky with Claude" });
+    deps.threads.publishReply.mockResolvedValue({ postId: "reply-1", permalink: "https://www.threads.com/@heyrxlab/post/reply-1" });
+    deps.repo.markReplied.mockRejectedValue(new Error("D1 write failed"));
+
+    await expect(runDailyEngagement(deps)).rejects.toThrow("D1 write failed");
+    expect(deps.repo.markStatus).not.toHaveBeenCalledWith("c1", "blocked_pending_advanced_access", expect.anything());
+  });
 });
