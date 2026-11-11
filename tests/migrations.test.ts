@@ -300,4 +300,36 @@ describe("migrations", () => {
     applyAllMigrations(db);
     expect(() => applyAllMigrations(db)).not.toThrow();
   });
+
+  it("creates the engagement_candidates table", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const row = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='engagement_candidates'").first<{ name: string }>();
+    expect(row?.name).toBe("engagement_candidates");
+  });
+
+  it("enforces one row per post_url", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const insert = "INSERT INTO engagement_candidates (id, source, post_url, discovered_at) VALUES (?, ?, ?, ?)";
+    await db.prepare(insert).bind("c1", "search", "https://www.threads.com/@a/post/1", "t").run();
+    await expect(
+      db.prepare(insert).bind("c2", "manual", "https://www.threads.com/@a/post/1", "t").run()
+    ).rejects.toThrow();
+  });
+
+  it("seeds vancouverbusmap, courtly, and neonkeep", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    for (const slug of ["vancouverbusmap", "courtly", "neonkeep"]) {
+      const row = await db.prepare("SELECT status FROM products WHERE slug = ?").bind(slug).first<{ status: string }>();
+      expect(row?.status).toBe("active");
+    }
+  });
+
+  it("re-running 0011 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
 });
