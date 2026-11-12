@@ -2,10 +2,13 @@ import type { Env } from "../types.js";
 
 /**
  * SocialAPI.ai runs its own Meta app, already granted Advanced Access for
- * threads_content_publish/threads_manage_replies - connecting an account through
- * their OAuth inherits that access, so replying to a stranger's post works on
- * their free tier with no Meta App Review on our side. This client only wraps
- * the one endpoint this feature needs: posting a reply to a known post id.
+ * threads_content_publish/threads_manage_replies, which is why we don't need
+ * Meta App Review on our own app just to send. Whether their Threads grant
+ * actually covers replying to an arbitrary stranger's post (vs. only mentions
+ * or comments on the connected account's own posts) is unconfirmed - their
+ * docs hedge on this specifically for Threads. Verify with a real send before
+ * relying on it. This client only wraps the one endpoint this feature needs:
+ * posting a reply to a known post id.
  */
 export class SocialApiClient {
   constructor(
@@ -32,9 +35,10 @@ export class SocialApiClient {
       body: JSON.stringify({ text, account_id: this.env.SOCIALAPI_ACCOUNT_ID })
     });
     if (!response.ok) throw new Error(`SocialAPI reply failed: ${response.status} ${await response.text()}`);
+    // Confirmed response shape per docs.social-api.ai: { comment_id, success } - not { id }.
     const data = (await response.json()) as Record<string, unknown>;
-    const replyId = String(data.id ?? "");
-    if (!replyId) throw new Error("SocialAPI reply did not return an id");
-    return { postId: replyId, permalink: String(data.permalink ?? "") };
+    const replyId = String(data.comment_id ?? "");
+    if (!replyId) throw new Error("SocialAPI reply did not return a comment_id");
+    return { postId: replyId, permalink: "" };
   }
 }

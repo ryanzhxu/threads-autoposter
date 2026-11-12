@@ -21,7 +21,9 @@ describe("SocialApiClient.publishReply", () => {
     const calls: Array<{ url: string; init?: RequestInit }> = [];
     const fetcher = async (input: URL | RequestInfo, init?: RequestInit) => {
       calls.push({ url: String(input), init });
-      return new Response(JSON.stringify({ id: "sapi_cmt_abc123" }), { status: 200 });
+      // Confirmed against the real docs (docs.social-api.ai/api-reference/inbox-comments/reply-to-a-comment):
+      // the success response is { comment_id, success }, not { id }.
+      return new Response(JSON.stringify({ comment_id: "sapi_cmt_abc123", success: true }), { status: 200 });
     };
     const client = new SocialApiClient(env, fetcher as unknown as typeof fetch);
 
@@ -52,10 +54,10 @@ describe("SocialApiClient.publishReply", () => {
     await expect(client.publishReply("1", "text")).rejects.toThrow(/403/);
   });
 
-  it("throws when the response has no id", async () => {
-    const fetcher = async () => new Response(JSON.stringify({}), { status: 200 });
+  it("throws when the response has no comment_id", async () => {
+    const fetcher = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
     const client = new SocialApiClient(env, fetcher as unknown as typeof fetch);
 
-    await expect(client.publishReply("1", "text")).rejects.toThrow(/did not return an id/i);
+    await expect(client.publishReply("1", "text")).rejects.toThrow(/did not return a comment_id/i);
   });
 });
