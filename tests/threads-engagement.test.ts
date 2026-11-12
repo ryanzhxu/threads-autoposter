@@ -17,9 +17,9 @@ describe("resolvePostId", () => {
     expect(calls[0]).toContain("TH%7Capp1%7Csecret1".replace(/%7C/g, "|")); // app token present on the call
   });
 
-  it("returns null when the post is gone or private", async () => {
+  it("throws with the real error detail on a non-OK response, instead of a silent null", async () => {
     const fetcher = async () => new Response(JSON.stringify({ error: { message: "not found" } }), { status: 400 });
     const client = new WorkerThreadsClient(env, fetcher as unknown as typeof fetch);
-    expect(await client.resolvePostId("https://www.threads.com/@a/post/GONE")).toBeNull();
+    await expect(client.resolvePostId("https://www.threads.com/@a/post/GONE")).rejects.toThrow(/not found/);
   });
 });

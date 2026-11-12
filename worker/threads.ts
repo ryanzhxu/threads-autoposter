@@ -235,7 +235,12 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
     const accessToken = this.appToken();
     const endpoint = `${this.env.THREADS_API_BASE_URL}/oembed?url=${encodeURIComponent(postUrl)}&access_token=${accessToken}`;
     const response = await this.fetcher(endpoint, { method: "GET" });
-    if (!response.ok) return null;
+    // A non-OK response was previously swallowed into a silent `null`, on the
+    // assumption it only ever meant "post gone or private". In practice it can
+    // just as easily mean a wrong endpoint, a bad token, or a rate limit - throw
+    // with the real body so the caller's error_message shows what actually
+    // happened instead of a generic, undiagnosable "post not resolvable".
+    if (!response.ok) throw providerError(response.status, await response.text(), "/oembed");
     const data = await json(response);
     const postId = String(data.id ?? "");
     if (!postId) throw providerError(response.status, JSON.stringify(data), "/oembed");
