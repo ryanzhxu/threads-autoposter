@@ -332,4 +332,19 @@ describe("migrations", () => {
     applyAllMigrations(db);
     expect(() => applyAllMigrations(db)).not.toThrow();
   });
+
+  it("adds summary and surfaced_at to engagement_candidates, defaulted for existing rows", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    await db.prepare("INSERT INTO engagement_candidates (id, source, post_url, discovered_at) VALUES (?, ?, ?, ?)").bind("c1", "search", "https://www.threads.com/@a/post/2", "t").run();
+    const row = await db.prepare("SELECT summary, surfaced_at FROM engagement_candidates WHERE id = ?").bind("c1").first<{ summary: string; surfaced_at: string | null }>();
+    expect(row?.summary).toBe("");
+    expect(row?.surfaced_at).toBeNull();
+  });
+
+  it("re-running 0012 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
 });

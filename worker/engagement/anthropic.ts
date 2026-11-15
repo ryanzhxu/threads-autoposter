@@ -5,10 +5,9 @@ export interface DiscoveredCandidate {
   snippet: string;
 }
 
-export interface ScreenAndDraftResult {
-  relevant: boolean;
-  appSlug?: string;
-  replyText?: string;
+export interface ScreenForDigestResult {
+  interesting: boolean;
+  summary?: string;
 }
 
 const ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages";
@@ -16,27 +15,21 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const DEFAULT_MODEL = "claude-haiku-4-5-20251001";
 
 const DISCOVERY_PROMPT = [
-  `Search Threads (threads.net or threads.com posts) for recent posts where someone is specifically asking what's the most interesting or coolest thing other people have built *with Claude* (Anthropic's AI model) - for example "what's the coolest thing you've built with Claude" or "show me what you made with Claude."`,
-  `Skip posts that are only about AI or "vibe coding" in general, and skip posts about a different model (ChatGPT, Gemini, Copilot, etc.) instead of Claude.`,
+  `Search Threads (threads.net or threads.com posts) for recent posts showing off something interesting someone built with AI, especially with Claude (Anthropic's AI model) - a real app, tool, project, or demo, not just an opinion or a question.`,
+  `Skip posts that are just AI news, generic "AI is amazing/scary" takes, or discussion with no actual project being shown.`,
   `Use web search to find real candidates. When you are done searching, give your final answer as ONLY a JSON array (no prose) of up to 10 items shaped like {"postUrl": "<the Threads post URL>", "snippet": "<a short quote or paraphrase of the post text>"}. If you find no good matches, return an empty array: [].`
 ].join("\n");
 
-function buildScreenAndDraftPrompt(input: { postText: string; apps: Array<{ slug: string; name: string; url: string; positioning: string }> }): string {
-  const appList = input.apps.map((app) => `- slug: "${app.slug}", name: ${app.name}, url: ${app.url}, positioning: ${app.positioning}`).join("\n");
+function buildScreenForDigestPrompt(postText: string): string {
   return [
-    `You are screening a single Threads post as a candidate for one automated reply from a real person who has actually built real apps with Claude.`,
+    `You are screening a single Threads post for a personal research digest about interesting AI-generated apps.`,
     `Post text:`,
     `"""`,
-    input.postText,
+    postText,
     `"""`,
-    `Judge two separate things:`,
-    `1. Topical relevance - is this genuinely a post asking what's the most interesting or coolest thing someone has built *with Claude* (Anthropic's AI model)? A generic "what are you building with AI" post, or a post about a different model, does not count.`,
-    `2. Freshness - does this read like a live, active conversation worth replying to, or does it look stale/dead: heavy reply-chain drift into an unrelated topic, or a conversation that already looks resolved/moved on? There is no reliable timestamp available, so judge this from the text alone.`,
-    `If EITHER check fails, the post is not relevant.`,
-    `Only if BOTH checks pass: pick exactly one app from the pool below that is an honest, on-topic answer, and write one short, truthful, first-person reply (well under 280 characters, no hashtags, no links) naming that one app by name.`,
-    `App pool:`,
-    appList,
-    `Respond with ONLY JSON, no prose: {"relevant": boolean, "appSlug": "<one slug from the pool, only when relevant>", "replyText": "<the reply text, only when relevant>"}.`
+    `Judge: does this genuinely show off something interesting someone built with AI, especially with Claude - a real app, tool, project, or demo? General AI opinions, news, or questions with no actual project shown are not interesting for this purpose.`,
+    `If interesting, write one short, plain, one-line description (well under 100 characters, no hashtags, no links) of what was built - this goes straight into an email bullet point.`,
+    `Respond with ONLY JSON, no prose: {"interesting": boolean, "summary": "<one-line description, only when interesting>"}.`
   ].join("\n");
 }
 
@@ -92,30 +85,29 @@ export class AnthropicEngagementClient {
     }
   }
 
-  /** Never throws on a bad response body - falls back to not relevant, never a placeholder reply. */
-  async screenAndDraft(input: { postText: string; apps: Array<{ slug: string; name: string; url: string; positioning: string }> }): Promise<ScreenAndDraftResult> {
+  /** Never throws on a bad response body - falls back to not interesting, never a placeholder summary. */
+  async screenForDigest(input: { postText: string }): Promise<ScreenForDigestResult> {
     const apiKey = this.env.ANTHROPIC_API_KEY;
-    if (!apiKey) return { relevant: false };
+    if (!apiKey) return { interesting: false };
     try {
       const response = await this.fetcher(ANTHROPIC_API_URL, {
         method: "POST",
         headers: { "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION, "content-type": "application/json" },
         body: JSON.stringify({
           model: this.model,
-          max_tokens: 1024,
-          messages: [{ role: "user", content: buildScreenAndDraftPrompt(input) }]
+          max_tokens: 512,
+          messages: [{ role: "user", content: buildScreenForDigestPrompt(input.postText) }]
         })
       });
-      if (!response.ok) return { relevant: false };
+      if (!response.ok) return { interesting: false };
       const data = (await response.json()) as { content?: unknown };
-      const parsed = JSON.parse(stripJsonFence(extractFinalText(data.content))) as { relevant?: unknown; appSlug?: unknown; replyText?: unknown };
-      if (!parsed.relevant) return { relevant: false };
-      const appSlug = typeof parsed.appSlug === "string" ? parsed.appSlug : "";
-      const replyText = typeof parsed.replyText === "string" ? parsed.replyText : "";
-      if (!appSlug || !replyText || !input.apps.some((app) => app.slug === appSlug)) return { relevant: false };
-      return { relevant: true, appSlug, replyText };
+      const parsed = JSON.parse(stripJsonFence(extractFinalText(data.content))) as { interesting?: unknown; summary?: unknown };
+      if (!parsed.interesting) return { interesting: false };
+      const summary = typeof parsed.summary === "string" ? parsed.summary.trim() : "";
+      if (!summary) return { interesting: false };
+      return { interesting: true, summary };
     } catch {
-      return { relevant: false };
+      return { interesting: false };
     }
   }
 }

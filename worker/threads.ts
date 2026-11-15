@@ -218,25 +218,4 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
     const details = await json(detailResponse);
     return { postId: firstPostId, permalink: String(details.permalink ?? "") };
   }
-
-  /**
-   * Turn a public post URL (someone else's thread, not ours) into the numeric id
-   * replies need as reply_to_id. Meta's oEmbed endpoint was tried first, but live
-   * testing against real discovered URLs showed it's unusable for this: it 400s on
-   * any URL carrying the descriptive slug Threads appends after the shortcode, and
-   * even a clean URL's success response is embed-widget-only (html/provider_name,
-   * no id field at all) - there is no numeric id to read from it regardless.
-   * Scraping the public post page instead: Threads only server-renders the page
-   * (with the numeric id embedded as "post_id") for requests that look like a
-   * crawler rather than a real browser - a real-browser User-Agent gets a
-   * client-hydration-only shell with nothing in it.
-   */
-  async resolvePostId(postUrl: string): Promise<string | null> {
-    const response = await this.fetcher(postUrl, { headers: { "User-Agent": "facebookexternalhit/1.1" } });
-    if (response.status === 404) return null;
-    if (!response.ok) throw providerError(response.status, await response.text(), "post page fetch");
-    const html = await response.text();
-    const match = html.match(/"post_id":"(\d+)"/);
-    return match ? match[1] : null;
-  }
 }

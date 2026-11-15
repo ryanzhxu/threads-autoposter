@@ -33,12 +33,21 @@ describe("D1EngagementRepository", () => {
     expect(pending.map((c) => c.source)).toEqual(["manual", "search"]);
   });
 
-  it("marks a candidate replied and it stops being pending", async () => {
+  it("marks a candidate surfaced and it stops being pending", async () => {
     const r = repo();
     const c = (await r.createCandidateIfNew({ source: "manual", postUrl: "https://www.threads.com/@a/post/1", discoveredAt: "2026-11-10T00:00:00.000Z" })) as EngagementCandidate;
-    await r.markReplied(c.id, { repliedAppSlug: "quirky", replyText: "built Quirky with Claude", providerReplyId: "p1", repliedAt: "2026-11-10T01:00:00.000Z" });
+    await r.markSurfaced(c.id, { summary: "a neat trivia app built with Claude", surfacedAt: "2026-11-10T01:00:00.000Z" });
     expect(await r.listPending()).toHaveLength(0);
-    expect(await r.hasRepliedToday("2026-11-10")).toBe(true);
-    expect(await r.hasRepliedToday("2026-11-11")).toBe(false);
+    const recent = await r.listRecent(10);
+    expect(recent[0].status).toBe("replied");
+    expect(recent[0].summary).toBe("a neat trivia app built with Claude");
+    expect(recent[0].surfacedAt).toBe("2026-11-10T01:00:00.000Z");
+  });
+
+  it("marks a candidate not relevant and it stops being pending", async () => {
+    const r = repo();
+    const c = (await r.createCandidateIfNew({ source: "manual", postUrl: "https://www.threads.com/@a/post/1", discoveredAt: "2026-11-10T00:00:00.000Z" })) as EngagementCandidate;
+    await r.markStatus(c.id, "skipped_not_relevant");
+    expect(await r.listPending()).toHaveLength(0);
   });
 });
