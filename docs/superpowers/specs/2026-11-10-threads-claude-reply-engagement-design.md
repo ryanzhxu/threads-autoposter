@@ -407,3 +407,34 @@ problem. If the SocialAPI support answer ever unblocks real ID
 resolution for strangers' posts, this same drafted text is what an
 auto-send step would use - nothing here needs to change, only a send
 step would need adding back.
+
+## Status as of 2026-11-15 (end of session)
+
+**Live-verified end to end with real data**, not just mocks: a forced
+run against the two real candidates already sitting in D1 correctly
+told the invite-style `@klaudiadev` post ("what's the most interesting
+project you've built with Claude?") apart from the showcase-only
+`@authenticallymegan` post - only the first got a drafted reply
+(naming Personality, with its real URL), the second got only a
+summary. One real digest email went out covering both. This is the
+strongest evidence yet that discovery, the showcase/invite
+distinction, and reply drafting all work correctly together.
+
+**What is and is not automatic, stated plainly because it caused real
+confusion this session:** discovery and drafting are fully automatic.
+**Posting is not, and nothing in this repo posts a reply anywhere.**
+The email's link next to each item is the *original post*, not a reply
+- intentionally, since no reply exists until Ryan posts the suggested
+text himself in the real Threads app. There is no "link to my reply"
+for the system to report, because the system never creates one.
+
+**Open and pending:** Ryan emailed SocialAPI support (`support@social-api.ai`,
+account `acc_01M765ZHBGA832HPZFYMB2FVDD`) asking whether there is any
+way, even paid, to resolve an arbitrary public Threads post's permalink
+to the `platform_post_id` their reply endpoint needs - sent
+2026-11-15, awaiting their reply. That answer is the one thing that
+could change this design: if they confirm a way to resolve a stranger's
+post ID, an auto-send step could be added back using the exact drafted
+text this pipeline already produces, with nothing else to change. If
+they can't, or don't reply, the draft-in-email / manual-post design
+above is the durable state, not a placeholder waiting to be replaced.
