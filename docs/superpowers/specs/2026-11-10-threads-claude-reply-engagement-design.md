@@ -278,3 +278,70 @@ feature's current real blocker.
   `INSERT ... ON CONFLICT DO UPDATE ... WHERE` statement *before* calling
   `scheduledEngagement`, so D1's single-writer serialization — not
   application-level timing — decides which of two overlapping ticks wins.
+
+## Structural blocker found, 2026-11-15: SocialAPI cannot resolve an arbitrary stranger's post ID, and there is no free workaround
+
+After Ryan reconnected `@heyrxlab` through SocialAPI's dashboard
+(`account.reconnection_required` cleared), the retest against the real
+`@klaudiadev` post failed differently: `404 resource.not_found`
+(`platform_code: 100`, Meta's generic invalid-object-ID error). Chased this
+to a conclusive, tested root cause — **not a bug in this repo's code, a real
+capability gap**:
+
+- SocialAPI's documented Threads post IDs are 17-18 digit Graph-API-style
+  numbers (their own docs example: `17895695668004550`). What
+  `resolvePostId`'s page-scrape returns is Threads' internal numeric "pk"
+  (19 digits, e.g. `3946846134517500592`) — confirmed the wrong namespace by
+  replying to **our own** already-resolved post with the same pk format:
+  identical 404. Ruled out "SocialAPI can't touch strangers' posts" as the
+  cause this way, before chasing the real one.
+- Used SocialAPI's own `POST /accounts/{id}/sync` + `GET /posts` to list
+  `@heyrxlab`'s own published posts: every one comes back with the correct
+  Graph-style `platform_post_id` paired with its permalink (e.g. shortcode
+  `Dfd3rhlm6KM` ↔ `17976517014172043`). **Confirming send test: replying to
+  that post using this correct ID succeeded for real** (`sapi_cmt_...`
+  comment ID returned, live reply now on that post) - the send mechanism
+  itself, start to finish, is proven to work once given the right ID.
+- Checked whether the correct Graph ID is *publicly derivable* from the
+  post's own shortcode, which would have solved everything for free with no
+  API calls at all: Instagram's shortcode encoding is a documented public
+  base64-style algorithm, and decoding `Dfd3rhlm6KM` with it (alphabet
+  `A-Za-z0-9-_`) does produce a number - but it's `4025618525499138700`,
+  matching the scraped **pk**, confirmed by independently scraping that same
+  post's page. It is not, and has no visible relationship to, the real Graph
+  ID `17976517014172043`. There is no public shortcode → Graph-ID formula.
+- Checked every other SocialAPI read path for a broader lookup:
+  `/inbox/comments` ("inbox posts that have comments" - the connected
+  account's own content), `/inbox/sync` ("refreshes an account's inbox"),
+  `/accounts/{id}/mentions` (posts that mention the connected account).
+  **Every single one is scoped to `@heyrxlab`'s own content graph** - its
+  own posts, its own inbox, things that mention it. None of them, and
+  nothing else found in their full OpenAPI spec, can look up or act on an
+  arbitrary third party's post that never mentioned the connected account.
+  This matches SocialAPI's own stated philosophy (`docs.social-api.ai/guides/ids`):
+  post IDs are things you already have *from* them (publish responses,
+  inbox, webhooks) - never something you supply for content they don't
+  already know about.
+
+**Conclusion: as currently architected, this feature cannot complete a real
+send to a stranger's post discovered via `web_search`, through SocialAPI,
+regardless of further ID-resolution engineering on our side.** This isn't a
+bug - every other piece (discovery, our own resolve, relevance screening,
+and now send) is proven working end-to-end; the one missing piece (turning
+an arbitrary public URL into the Graph-style ID SocialAPI's own app needs)
+has no free path that this session could find. Options, none of them
+something a builder agent can resolve alone:
+- File Meta's own Advanced Access review after all (the path this whole
+  SocialAPI detour was meant to avoid) - gives *our own* app, not
+  SocialAPI's, permission to read a stranger's post by ID directly.
+- Ask SocialAPI support whether a paid tier unlocks a broader post-lookup
+  capability beyond the connected account's own content graph.
+- Narrow the feature's scope to posts that `@mention` `@heyrxlab` specifically
+  (within SocialAPI's actual supported scope via `/accounts/{id}/mentions/reply`)
+  rather than any post found via search - a materially different feature
+  from what was designed above.
+- Look for a different third-party provider with a broader grant - the
+  2026-11-14 deep-research pass into alternatives (PostPeer, Zernio/Late,
+  Ayrshare, Blotato, Unipile, Postiz, Upload-Post, Metricool) found none
+  with a confirmed free tier and this specific capability; worth re-checking
+  if time has passed before assuming that's still true.
