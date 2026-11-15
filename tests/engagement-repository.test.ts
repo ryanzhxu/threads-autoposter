@@ -50,4 +50,25 @@ describe("D1EngagementRepository", () => {
     await r.markStatus(c.id, "skipped_not_relevant");
     expect(await r.listPending()).toHaveLength(0);
   });
+
+  it("records a run with no surfaced posts and lists it most-recent-first", async () => {
+    const r = repo();
+    await r.recordRun({ ranAt: "2026-11-14T05:00:00.000Z", outcome: "no_relevant_candidate", surfacedPosts: [] });
+    await r.recordRun({ ranAt: "2026-11-15T05:00:00.000Z", outcome: "disabled", surfacedPosts: [] });
+    const runs = await r.listRecentRuns(10);
+    expect(runs.map((run) => run.outcome)).toEqual(["disabled", "no_relevant_candidate"]);
+    expect(runs[0].surfacedPosts).toEqual([]);
+  });
+
+  it("records and round-trips the surfaced posts for a sent run", async () => {
+    const r = repo();
+    await r.recordRun({
+      ranAt: "2026-11-15T05:00:00.000Z",
+      outcome: "sent",
+      surfacedPosts: [{ postUrl: "https://www.threads.com/@a/post/1", summary: "a trivia app built with Claude" }]
+    });
+    const [run] = await r.listRecentRuns(1);
+    expect(run.outcome).toBe("sent");
+    expect(run.surfacedPosts).toEqual([{ postUrl: "https://www.threads.com/@a/post/1", summary: "a trivia app built with Claude" }]);
+  });
 });

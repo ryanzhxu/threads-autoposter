@@ -454,17 +454,35 @@ describe("POST /engagement/submit", () => {
   });
 });
 
-describe("GET /engagement shows last-run state", () => {
-  it("surfaces the timestamp and reason persisted by scheduledEngagement", async () => {
+describe("GET /engagement shows run history", () => {
+  it("surfaces a row for the run recorded by scheduledEngagement", async () => {
     const w = newWorker();
-    // No Threads connection exists in this harness, so the run short-circuits
-    // with reason "not_connected" - deterministic, no mocking of Threads/Anthropic needed.
+    // No Resend key exists in this harness, so the run short-circuits with
+    // reason "not_connected" - deterministic, no mocking of Anthropic needed.
     const nowIso = "2026-01-15T10:00:00.000Z";
     await w.app.scheduledEngagement(nowIso);
 
     const html = await (await w.get("/engagement")).text();
     expect(html).toContain(nowIso);
     expect(html).toContain("not_connected");
+  });
+
+  it("shows each surfaced post's summary linked to its URL for a sent run", async () => {
+    const w = newWorker();
+    const surfacedPosts = JSON.stringify([{ postUrl: "https://www.threads.com/@a/post/1", summary: "a trivia app built with Claude" }]);
+    await w.db.prepare("INSERT INTO engagement_runs (id, ran_at, outcome, surfaced_posts) VALUES (?, ?, ?, ?)").bind("r1", "2026-01-16T05:00:00.000Z", "sent", surfacedPosts).run();
+
+    const html = await (await w.get("/engagement")).text();
+    expect(html).toContain("a trivia app built with Claude");
+    expect(html).toContain("https://www.threads.com/@a/post/1");
+  });
+
+  it("shows a quiet day with no relevant post found", async () => {
+    const w = newWorker();
+    await w.db.prepare("INSERT INTO engagement_runs (id, ran_at, outcome, surfaced_posts) VALUES (?, ?, ?, ?)").bind("r1", "2026-01-17T05:00:00.000Z", "no_relevant_candidate", "[]").run();
+
+    const html = await (await w.get("/engagement")).text();
+    expect(html).toContain("no_relevant_candidate");
   });
 });
 

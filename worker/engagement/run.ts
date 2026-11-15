@@ -8,6 +8,7 @@ export interface EngagementRunResult {
   sent: boolean;
   reason?: string;
   surfacedCount?: number;
+  surfaced?: DigestItem[];
 }
 
 export async function runDailyEngagement(deps: {
@@ -54,5 +55,6 @@ export async function runDailyEngagement(deps: {
     await deps.repo.markSurfaced(item.id, { summary: item.summary, surfacedAt: deps.nowIso });
   }
 
-  return { ran: true, sent: true, surfacedCount: toSurface.length };
+  const surfaced = toSurface.map(({ postUrl, summary }) => ({ postUrl, summary }));
+  return { ran: true, sent: true, surfacedCount: surfaced.length, surfaced };
 }

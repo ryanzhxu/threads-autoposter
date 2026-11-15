@@ -71,7 +71,7 @@ describe("runDailyEngagement sending", () => {
     expect(deps.resend.sendDigest).toHaveBeenCalledWith([{ postUrl: "u1", summary: "a trivia app built with Claude" }]);
     expect(deps.repo.markSurfaced).toHaveBeenCalledWith("c1", expect.objectContaining({ summary: "a trivia app built with Claude" }));
     expect(deps.repo.markStatus).toHaveBeenCalledWith("c2", "skipped_not_relevant");
-    expect(result).toEqual({ ran: true, sent: true, surfacedCount: 1 });
+    expect(result).toEqual({ ran: true, sent: true, surfacedCount: 1, surfaced: [{ postUrl: "u1", summary: "a trivia app built with Claude" }] });
   });
 
   it("does not mark anything surfaced when the email send fails, so it is retried next run", async () => {

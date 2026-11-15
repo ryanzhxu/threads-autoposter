@@ -1,5 +1,5 @@
 import { escapeHtml, renderPage, safeHref } from "./render.js";
-import type { EngagementCandidate } from "../../worker/engagement/repository.js";
+import type { EngagementCandidate, EngagementRun } from "../../worker/engagement/repository.js";
 
 function engagementStatusPill(status: EngagementCandidate["status"]): string {
   const tone = status === "replied" ? "success" : status === "failed" ? "error" : "warn";
@@ -7,11 +7,22 @@ function engagementStatusPill(status: EngagementCandidate["status"]): string {
   return `<span class="pill ${tone}">${escapeHtml(label)}</span>`;
 }
 
+function runOutcomePill(outcome: string): string {
+  const tone = outcome === "sent" ? "success" : outcome === "no_relevant_candidate" ? "warn" : "error";
+  return `<span class="pill ${tone}">${escapeHtml(outcome)}</span>`;
+}
+
+function renderSurfacedPosts(posts: EngagementRun["surfacedPosts"]): string {
+  if (posts.length === 0) return "<span class='muted'>—</span>";
+  return posts
+    .map((post) => `<a href="${safeHref(post.postUrl)}" target="_blank" rel="noreferrer">${escapeHtml(post.summary)}</a>`)
+    .join("<br/>");
+}
+
 export function renderEngagementPage(input: {
   candidates: EngagementCandidate[];
+  runs: EngagementRun[];
   engagementEnabled: boolean;
-  lastRunAt?: string | null;
-  lastRunReason?: string | null;
   hasAnthropicEnv: boolean;
   hasResendEnv: boolean;
   flash?: string;
@@ -23,7 +34,6 @@ export function renderEngagementPage(input: {
     appName: input.appName,
     flash: input.flash,
     body: `
-      <p class="muted">Last ran: ${escapeHtml(input.lastRunAt ?? "never")} — ${escapeHtml(input.lastRunReason ?? "no result recorded")}</p>
       <p class="muted"><strong>Anthropic:</strong> ${input.hasAnthropicEnv ? "configured" : "missing"}</p>
       <p class="muted"><strong>Resend:</strong> ${input.hasResendEnv ? "configured" : "missing"}</p>
       <section class="grid two">
@@ -41,6 +51,26 @@ export function renderEngagementPage(input: {
             <div class="actions"><button type="submit">Add</button></div>
           </form>
         </article>
+      </section>
+      <section class="card" style="margin-top: 18px;">
+        <h2>Run history</h2>
+        ${input.runs.length === 0 ? "<p class='muted'>No runs yet.</p>" : ""}
+        <table>
+          <thead><tr><th>Ran at</th><th>Outcome</th><th>Posts sent that day</th></tr></thead>
+          <tbody>
+            ${input.runs
+              .map(
+                (run) => `
+                  <tr>
+                    <td>${escapeHtml(run.ranAt)}</td>
+                    <td>${runOutcomePill(run.outcome)}</td>
+                    <td>${renderSurfacedPosts(run.surfacedPosts)}</td>
+                  </tr>
+                `
+              )
+              .join("")}
+          </tbody>
+        </table>
       </section>
       <section class="card" style="margin-top: 18px;">
         <h2>Recent candidates</h2>

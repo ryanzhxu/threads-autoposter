@@ -398,6 +398,7 @@ export class WorkerApp {
       // the typed AppSettings interface. Same app_settings key/value table and
       // upsert shape D1SettingsRepository.saveSettings already uses.
       const reason = result.sent ? "sent" : (result.reason ?? "unknown");
+      await this.engagementRepo.recordRun({ ranAt: nowIso, outcome: reason, surfacedPosts: result.surfaced ?? [] });
       await this.env.DB.prepare(
         "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at"
       ).bind("engagementLastRunAt", nowIso).run();
@@ -772,20 +773,11 @@ export class WorkerApp {
 
     if (request.method === "GET" && path === "/engagement") {
       const current = await settings.getSettings();
-      // Same app_settings key/value table scheduledEngagement writes to - read
-      // directly rather than through the typed settings repository, since these
-      // two keys are deliberately not part of the AppSettings interface.
-      const lastRun = await this.env.DB.prepare(
-        "SELECT key, value FROM app_settings WHERE key IN ('engagementLastRunAt', 'engagementLastRunReason')"
-      ).all<{ key: string; value: string }>();
-      const lastRunAt = lastRun.results?.find((row) => row.key === "engagementLastRunAt")?.value ?? null;
-      const lastRunReason = lastRun.results?.find((row) => row.key === "engagementLastRunReason")?.value ?? null;
       return html(renderEngagementPage({
         appName,
         candidates: await this.engagementRepo.listRecent(30),
+        runs: await this.engagementRepo.listRecentRuns(30),
         engagementEnabled: current.engagementEnabled,
-        lastRunAt,
-        lastRunReason,
         hasAnthropicEnv: Boolean(this.env.ANTHROPIC_API_KEY),
         hasResendEnv: this.resend.configured,
         flash: url.searchParams.get("flash") ?? undefined

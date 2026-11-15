@@ -14,6 +14,18 @@ export interface EngagementCandidate {
   errorMessage: string;
 }
 
+export interface SurfacedPost {
+  postUrl: string;
+  summary: string;
+}
+
+export interface EngagementRun {
+  id: string;
+  ranAt: string;
+  outcome: string;
+  surfacedPosts: SurfacedPost[];
+}
+
 function mapCandidate(row: Record<string, unknown>): EngagementCandidate {
   return {
     id: String(row.id),
@@ -75,5 +87,25 @@ export class D1EngagementRepository {
   async listRecent(limit: number): Promise<EngagementCandidate[]> {
     const result = await this.db.prepare("SELECT * FROM engagement_candidates ORDER BY discovered_at DESC LIMIT ?").bind(limit).all<Record<string, unknown>>();
     return result.results.map(mapCandidate);
+  }
+
+  /** One row per day's cron tick that actually ran, logged unconditionally - including
+   * "disabled" or "no_relevant_candidate" days - so /engagement shows what happened every
+   * day, not just the single most recent outcome. */
+  async recordRun(input: { ranAt: string; outcome: string; surfacedPosts: SurfacedPost[] }): Promise<void> {
+    await this.db
+      .prepare("INSERT INTO engagement_runs (id, ran_at, outcome, surfaced_posts) VALUES (?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), input.ranAt, input.outcome, JSON.stringify(input.surfacedPosts))
+      .run();
+  }
+
+  async listRecentRuns(limit: number): Promise<EngagementRun[]> {
+    const result = await this.db.prepare("SELECT * FROM engagement_runs ORDER BY ran_at DESC LIMIT ?").bind(limit).all<Record<string, unknown>>();
+    return result.results.map((row) => ({
+      id: String(row.id),
+      ranAt: String(row.ran_at),
+      outcome: String(row.outcome),
+      surfacedPosts: JSON.parse(String(row.surfaced_posts || "[]")) as SurfacedPost[]
+    }));
   }
 }

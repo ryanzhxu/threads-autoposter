@@ -347,4 +347,17 @@ describe("migrations", () => {
     applyAllMigrations(db);
     expect(() => applyAllMigrations(db)).not.toThrow();
   });
+
+  it("creates the engagement_runs table", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const row = await db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='engagement_runs'").first<{ name: string }>();
+    expect(row?.name).toBe("engagement_runs");
+  });
+
+  it("re-running 0013 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
 });
