@@ -362,11 +362,27 @@ export class WorkerApp {
    * daily check into the existing per-minute cron instead, gated by the same
    * rolling-24h pattern checkGeoSignals already uses, avoids needing a second
    * trigger at all.
+   *
+   * A real production run surfaced a race here: scheduledEngagement can take
+   * longer than a minute (discovery + resolve + screen + send are all real
+   * network calls), so a second per-minute tick could fire, read the same
+   * stale engagementLastRunAt a first tick hadn't finished overwriting yet,
+   * and also run - two overlapping sends against the 1-reply/day cap. The
+   * SELECT-then-act check above used to leave exactly that gap open. Claiming
+   * the slot with a single conditional UPSERT closes it: D1 serializes writes
+   * to the same row, so of two overlapping claims only one can see the
+   * pre-claim value and win, regardless of how long the loser would otherwise
+   * have taken to notice.
    */
   async maybeRunDailyEngagement(nowIso: string): Promise<void> {
     try {
-      const last = await this.env.DB.prepare("SELECT value FROM app_settings WHERE key = 'engagementLastRunAt'").first<{ value: string }>();
-      if (last && Date.parse(nowIso) - Date.parse(last.value) < 24 * 60 * 60 * 1000) return;
+      const cutoffIso = new Date(Date.parse(nowIso) - 24 * 60 * 60 * 1000).toISOString();
+      const claim = await this.env.DB.prepare(
+        `INSERT INTO app_settings (key, value, updated_at) VALUES ('engagementLastRunAt', ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+         WHERE app_settings.value <= ?`
+      ).bind(nowIso, cutoffIso).run();
+      if (!claim.meta?.changes) return; // gate still closed, or another tick already claimed this run
       await this.scheduledEngagement(nowIso);
     } catch (error) {
       console.error("daily engagement gate failed", error);

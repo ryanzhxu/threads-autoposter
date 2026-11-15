@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { LinkRepository } from "../worker/links.js";
 import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
@@ -492,6 +492,21 @@ describe("maybeRunDailyEngagement", () => {
     await w.app.maybeRunDailyEngagement("2026-01-16T11:00:00.000Z"); // 25h later
     const row = await w.db.prepare("SELECT value FROM app_settings WHERE key='engagementLastRunAt'").first<{ value: string }>();
     expect(row?.value).toBe("2026-01-16T11:00:00.000Z");
+  });
+
+  // A real production run showed scheduledEngagement can take longer than a
+  // minute, so two per-minute cron ticks can both reach this gate before
+  // either has written engagementLastRunAt - both saw "no run recorded yet"
+  // and both ran, which risks two sends against the 1-reply/day cap. The gate
+  // must claim the slot atomically, not read-then-write-later.
+  it("lets only one of two overlapping calls for the same tick actually run", async () => {
+    const w = newWorker();
+    const spy = vi.spyOn(w.app, "scheduledEngagement");
+    const nowIso = "2026-01-15T10:00:00.000Z";
+
+    await Promise.all([w.app.maybeRunDailyEngagement(nowIso), w.app.maybeRunDailyEngagement(nowIso)]);
+
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
 
