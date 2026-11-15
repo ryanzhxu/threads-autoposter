@@ -50,12 +50,6 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
     return Boolean(this.env.THREADS_APP_ID && this.env.THREADS_APP_SECRET && this.env.THREADS_REDIRECT_URI);
   }
 
-  /** `APP_ID|APP_SECRET` app-token shorthand, for calls that act on someone else's post and have no user token to use. */
-  private appToken(): string {
-    if (!this.env.THREADS_APP_ID || !this.env.THREADS_APP_SECRET) throw new Error("Threads app configuration is incomplete");
-    return `TH|${this.env.THREADS_APP_ID}|${this.env.THREADS_APP_SECRET}`;
-  }
-
   buildAuthUrl(state: string): string {
     if (!this.configured) throw new Error("Threads app configuration is incomplete");
     const url = new URL(this.env.THREADS_AUTH_BASE_URL);
@@ -227,23 +221,22 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
 
   /**
    * Turn a public post URL (someone else's thread, not ours) into the numeric id
-   * replies need as reply_to_id, via Meta's oEmbed endpoint. Built as a plain string
-   * rather than URL/URLSearchParams: those encode "|" to %7C, and the app token is
-   * only valid in its literal pipe-delimited form.
+   * replies need as reply_to_id. Meta's oEmbed endpoint was tried first, but live
+   * testing against real discovered URLs showed it's unusable for this: it 400s on
+   * any URL carrying the descriptive slug Threads appends after the shortcode, and
+   * even a clean URL's success response is embed-widget-only (html/provider_name,
+   * no id field at all) - there is no numeric id to read from it regardless.
+   * Scraping the public post page instead: Threads only server-renders the page
+   * (with the numeric id embedded as "post_id") for requests that look like a
+   * crawler rather than a real browser - a real-browser User-Agent gets a
+   * client-hydration-only shell with nothing in it.
    */
   async resolvePostId(postUrl: string): Promise<string | null> {
-    const accessToken = this.appToken();
-    const endpoint = `${this.env.THREADS_API_BASE_URL}/oembed?url=${encodeURIComponent(postUrl)}&access_token=${accessToken}`;
-    const response = await this.fetcher(endpoint, { method: "GET" });
-    // A non-OK response was previously swallowed into a silent `null`, on the
-    // assumption it only ever meant "post gone or private". In practice it can
-    // just as easily mean a wrong endpoint, a bad token, or a rate limit - throw
-    // with the real body so the caller's error_message shows what actually
-    // happened instead of a generic, undiagnosable "post not resolvable".
-    if (!response.ok) throw providerError(response.status, await response.text(), "/oembed");
-    const data = await json(response);
-    const postId = String(data.id ?? "");
-    if (!postId) throw providerError(response.status, JSON.stringify(data), "/oembed");
-    return postId;
+    const response = await this.fetcher(postUrl, { headers: { "User-Agent": "facebookexternalhit/1.1" } });
+    if (response.status === 404) return null;
+    if (!response.ok) throw providerError(response.status, await response.text(), "post page fetch");
+    const html = await response.text();
+    const match = html.match(/"post_id":"(\d+)"/);
+    return match ? match[1] : null;
   }
 }
