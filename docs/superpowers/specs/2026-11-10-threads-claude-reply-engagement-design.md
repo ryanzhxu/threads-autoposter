@@ -382,3 +382,28 @@ this feature rather than solved.
   since the literal DB string no longer matches what actually happened.
 - Live-tested end to end: a real test email through the deployed worker's
   `ResendClient` landed successfully before this was considered done.
+
+## Addendum, 2026-11-15: drafted replies are back, posting is manual
+
+Ryan still wanted the promotional-reply-with-app-link idea, not just a
+summary digest - and raised a fair question: the one successful send
+test (own post, correct ID) never needed Meta's own Advanced Access,
+because SocialAPI's app already holds it and our connection inherits
+that grant. So the real open question was narrower than "are we allowed
+to reply to strangers" - it was specifically "can we ever get the
+correct Graph-style ID for a stranger's post." That's still unresolved
+(a support request to SocialAPI asking exactly this is pending), so
+auto-posting to a stranger's post is still blocked on that one fact, not
+on permission.
+
+Rather than wait on that, `screenForDigest` now also judges whether a
+post *directly invites* a reply (not just showcases a project), and
+when it does, drafts one short, truthful reply naming one app from the
+same allowlisted pool, with its real URL. The email appends it inline
+on the same line as that item (`... — reply: "<draft>"`), so Ryan can
+read it and post it himself in the real Threads app - one tap instead
+of a fully automated send, with zero dependency on ever solving the ID
+problem. If the SocialAPI support answer ever unblocks real ID
+resolution for strangers' posts, this same drafted text is what an
+auto-send step would use - nothing here needs to change, only a send
+step would need adding back.
