@@ -13,7 +13,7 @@ export interface ScreenAndDraftResult {
 
 const ANTHROPIC_API_URL = "https://api.anthropic.com/v1/messages";
 const ANTHROPIC_VERSION = "2023-06-01";
-const DEFAULT_MODEL = "claude-opus-5";
+const DEFAULT_MODEL = "claude-haiku-4-5-20251001";
 
 const DISCOVERY_PROMPT = [
   `Search Threads (threads.net or threads.com posts) for recent posts where someone is specifically asking what's the most interesting or coolest thing other people have built *with Claude* (Anthropic's AI model) - for example "what's the coolest thing you've built with Claude" or "show me what you made with Claude."`,
