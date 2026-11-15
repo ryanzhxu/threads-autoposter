@@ -345,3 +345,40 @@ something a builder agent can resolve alone:
   Ayrshare, Blotato, Unipile, Postiz, Upload-Post, Metricool) found none
   with a confirmed free tier and this specific capability; worth re-checking
   if time has passed before assuming that's still true.
+
+## Pivot, 2026-11-15: this feature no longer replies to anything
+
+Ryan's call, given the structural blocker above: stop trying to act on
+someone else's Threads post at all. "heyrxlab replies to a stranger and
+tags itself" and "heyrxlab DMs itself" were both considered and ruled
+out - the first doesn't solve the ID problem, and the second is flatly
+impossible (SocialAPI's own docs: "Threads has no direct messages in the
+API" - a Meta platform limitation, not a SocialAPI one). The feature is
+now a personal research digest: find interesting "built with AI/Claude"
+Threads posts and email Ryan a plain bullet list - no sending to Threads
+in any form, so the SocialAPI/ID-resolution problem above is now moot for
+this feature rather than solved.
+
+- Discovery widened from "posts asking what you've built with Claude" to
+  "posts showing off something interesting built with AI, especially
+  Claude" - showcase posts, not just invite-a-reply questions.
+- Screening (`AnthropicEngagementClient.screenForDigest`) judges
+  "interesting" and writes one short summary line - no app pool, no reply
+  draft, no excluded-app policing, since nothing gets published anywhere.
+- Delivery is one plain-text email per run (skipped entirely if nothing
+  was found) via Resend, to `ryanxu.dev@gmail.com` only - the account's
+  free sandbox sender (`onboarding@resend.dev`) can't deliver anywhere
+  else, which is fine since that's the only recipient this needs. One
+  line per post: `- <summary> — <url>`.
+- Removed entirely: `SocialApiClient`, `WorkerThreadsClient.resolvePostId`
+  (and its oEmbed/scrape history), the per-candidate send/validation/app-
+  pool logic in `run.ts`, the `SOCIALAPI_*` secret and var.
+- `engagement_candidates` gained `summary`/`surfaced_at` columns
+  (additive-only migration `0012`, matching `0010`'s pattern - SQLite
+  can't change a CHECK constraint without a full table recreation, which
+  would break every existing "re-running migration N is safe" test in
+  this repo). The stored status value `'replied'` is repurposed to mean
+  "included in a sent digest" - documented inline in the repository code
+  since the literal DB string no longer matches what actually happened.
+- Live-tested end to end: a real test email through the deployed worker's
+  `ResendClient` landed successfully before this was considered done.
