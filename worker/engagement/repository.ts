@@ -17,6 +17,7 @@ export interface EngagementCandidate {
 export interface SurfacedPost {
   postUrl: string;
   summary: string;
+  draftReply?: string;
 }
 
 export interface EngagementRun {

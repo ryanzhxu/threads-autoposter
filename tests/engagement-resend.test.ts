@@ -32,6 +32,23 @@ describe("ResendClient", () => {
     ]);
   });
 
+  it("appends the drafted reply on the same line, still a single line per item", async () => {
+    const calls: Array<{ body: string }> = [];
+    const fetcher = async (_input: URL | RequestInfo, init?: RequestInit) => {
+      calls.push({ body: String(init?.body) });
+      return new Response(JSON.stringify({ id: "email1" }), { status: 200 });
+    };
+    const client = new ResendClient(env, fetcher as unknown as typeof fetch);
+    await client.sendDigest([
+      { postUrl: "https://www.threads.com/@a/post/1", summary: "someone asking what you've built with Claude", draftReply: "Built Quirky, a word game, with Claude - quirky.gg" }
+    ]);
+    const body = JSON.parse(calls[0].body) as { text: string };
+    const lines = body.text.trim().split("\n");
+    expect(lines).toEqual([
+      `- someone asking what you've built with Claude — https://www.threads.com/@a/post/1 — reply: "Built Quirky, a word game, with Claude - quirky.gg"`
+    ]);
+  });
+
   it("throws with the real error detail on a non-OK response", async () => {
     const fetcher = async () => new Response("bad request", { status: 400 });
     const client = new ResendClient(env, fetcher as unknown as typeof fetch);

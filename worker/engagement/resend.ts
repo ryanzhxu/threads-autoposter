@@ -10,6 +10,7 @@ const TO_ADDRESS = "ryanxu.dev@gmail.com";
 export interface DigestItem {
   postUrl: string;
   summary: string;
+  draftReply?: string;
 }
 
 export class ResendClient {
@@ -22,10 +23,13 @@ export class ResendClient {
     return Boolean(this.env.RESEND_API_KEY);
   }
 
-  /** One plain-text bullet per item: "- <summary> — <link>", nothing more. */
+  /** One plain-text bullet per item, always one line: "- <summary> — <link>",
+   * or "- <summary> — <link> — reply: "<draftReply>"" when a reply was drafted. */
   async sendDigest(items: DigestItem[]): Promise<void> {
     if (!this.configured) throw new Error("Resend is not configured (missing RESEND_API_KEY)");
-    const text = items.map((item) => `- ${item.summary} — ${item.postUrl}`).join("\n");
+    const text = items
+      .map((item) => `- ${item.summary} — ${item.postUrl}${item.draftReply ? ` — reply: "${item.draftReply}"` : ""}`)
+      .join("\n");
     const response = await this.fetcher(RESEND_API_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${this.env.RESEND_API_KEY}`, "content-type": "application/json" },

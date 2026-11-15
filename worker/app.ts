@@ -392,7 +392,8 @@ export class WorkerApp {
   async scheduledEngagement(nowIso: string): Promise<void> {
     try {
       const result = await runDailyEngagement({
-        settings: this.settings, repo: this.engagementRepo, anthropic: this.anthropic, resend: this.resend, nowIso
+        settings: this.settings, repo: this.engagementRepo, anthropic: this.anthropic, resend: this.resend,
+        products: new TrafficRepository(this.env.DB), nowIso
       });
       // Operational visibility only - these two keys are deliberately not part of
       // the typed AppSettings interface. Same app_settings key/value table and

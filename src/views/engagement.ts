@@ -15,7 +15,11 @@ function runOutcomePill(outcome: string): string {
 function renderSurfacedPosts(posts: EngagementRun["surfacedPosts"]): string {
   if (posts.length === 0) return "<span class='muted'>—</span>";
   return posts
-    .map((post) => `<a href="${safeHref(post.postUrl)}" target="_blank" rel="noreferrer">${escapeHtml(post.summary)}</a>`)
+    .map((post) => {
+      const link = `<a href="${safeHref(post.postUrl)}" target="_blank" rel="noreferrer">${escapeHtml(post.summary)}</a>`;
+      const reply = post.draftReply ? `<br/><span class="muted">suggested reply: "${escapeHtml(post.draftReply)}"</span>` : "";
+      return `${link}${reply}`;
+    })
     .join("<br/>");
 }
 
