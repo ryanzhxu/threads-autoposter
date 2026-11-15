@@ -220,3 +220,61 @@ filtering and the send step.
   (business verification, screencast, privacy policy URL) is on Ryan,
   outside this repo and outside what a builder agent can do — same pattern
   as the account-rebrand step in the Instagram automation doc.
+
+## Post-launch findings (2026-11-14 to 2026-11-15, don't re-derive)
+
+The plan shipped and deployed, then live traffic immediately falsified two
+assumptions this spec made about oEmbed, and a live manual test surfaced the
+feature's current real blocker.
+
+- **Meta's oEmbed endpoint is unusable for URL→ID resolution, independent of
+  the access_token question.** Live testing against real discovered URLs
+  showed two separate problems: (1) it 400s on any URL carrying the
+  descriptive slug Threads appends after the shortcode (the exact shape
+  `discoverCandidates` actually returns) — only a trimmed
+  `https://www.threads.com/@user/post/{shortcode}` URL succeeds; (2) even a
+  trimmed URL's successful response is Meta's standard embed-widget payload
+  (`html`, `provider_name`, `width`) with **no numeric id field anywhere** —
+  this spec and the implementation plan both assumed oEmbed would return
+  `{id: "..."}`, which was never actually verified against a live response
+  and turned out to be wrong. Meta *did* separately make oEmbed callable
+  without an access token for Threads/Instagram/Facebook around mid-2026 —
+  real, confirmed via Meta's own Instagram Platform changelog — but it's a
+  dead end for this feature regardless of token, since there's no id in the
+  response to read either way.
+- **The actual fix: scrape the public post page itself.** Fetching
+  `GET <postUrl>` with a crawler-looking User-Agent (`facebookexternalhit/1.1`
+  worked; a real-browser UA gets a client-hydration-only shell with nothing
+  in it) returns full server-rendered HTML containing the numeric id as
+  `"post_id":"<digits>"` in an inline Comet/JSON payload, plus (separately)
+  the post's actual caption text as `meta.title` in that same payload — live
+  on every real URL tested, full slug and all, zero credentials.
+  `WorkerThreadsClient.resolvePostId` now does this instead of calling
+  oEmbed at all. **This is reverse-engineered, undocumented behavior with no
+  SLA** — it could break silently on any Threads frontend redeploy; `appToken()`
+  was removed as dead code since nothing in this client calls Meta's Graph
+  API with an app token anymore.
+- **First real end-to-end test (2026-11-15), against `@klaudiadev`'s actual
+  "What's the most interesting project you've built with Claude?" post:**
+  resolution and relevance screening both worked correctly against a real
+  live post (resolved id matched an independent manual scrape exactly). The
+  send attempt failed with a clear, specific SocialAPI error —
+  `403 account.reconnection_required` — not the vague Meta permission wall
+  from before. **The pipeline is proven as far as it can be without this one
+  external, manual step: reconnecting `@heyrxlab` through SocialAPI.ai's own
+  dashboard** (their OAuth session to the account has gone stale) — same
+  category of "only Ryan can do this, outside the repo" action as the Meta
+  App Review item above.
+- **Found and fixed separately: the daily-run gate had a real overlap race.**
+  `maybeRunDailyEngagement` used to SELECT the last-run timestamp, decide
+  whether to run, and only write the new timestamp *after* `scheduledEngagement`
+  finished — but that work involves several real network calls and can take
+  longer than the one-minute gap between cron ticks, so a second tick could
+  pass the same stale check before the first tick's write landed. Confirmed
+  live: forcing a manual run produced a send attempt recorded correctly on
+  the candidate row, but the top-level `engagementLastRunReason` was then
+  overwritten by what looks like a second, overlapping tick finding nothing
+  left to do. Fixed by claiming the slot with a single conditional
+  `INSERT ... ON CONFLICT DO UPDATE ... WHERE` statement *before* calling
+  `scheduledEngagement`, so D1's single-writer serialization — not
+  application-level timing — decides which of two overlapping ticks wins.
