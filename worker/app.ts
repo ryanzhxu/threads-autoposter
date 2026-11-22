@@ -9,6 +9,7 @@ import { WorkerThreadsClient } from "./threads.js";
 import { TrafficRepository } from "./traffic/repository.js";
 import { pollAllTrafficSources } from "./traffic/poll.js";
 import { LinkRepository, handleShortLinkRedirect } from "./links.js";
+import { checkAdmin, isPublicPath } from "./admin-gate.js";
 import { D1EngagementRepository } from "./engagement/repository.js";
 import { AnthropicEngagementClient } from "./engagement/anthropic.js";
 import { ResendClient } from "./engagement/resend.js";
@@ -413,7 +414,32 @@ export class WorkerApp {
     }
   }
 
+  /**
+   * Authentication boundary. Everything except the paths in
+   * `isPublicPath` requires an admin session; see admin-gate.ts for why the
+   * gate lives in the app rather than in Cloudflare Access.
+   *
+   * It wraps `handleRequest` instead of being checked inside it because that
+   * method has dozens of return paths, and a gate that has to be remembered
+   * at each one is a gate that will eventually be forgotten at one.
+   */
   async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (isPublicPath(path)) return this.handleRequest(request);
+
+    const gate = await checkAdmin(request, this.env);
+    if (!gate.ok) return gate.response as Response;
+
+    const response = await this.handleRequest(request);
+    if (!gate.setCookie) return response;
+    // A fresh login: hand the browser the cookie so the key stops travelling
+    // in the query string.
+    const withCookie = new Response(response.body, response);
+    withCookie.headers.append("Set-Cookie", gate.setCookie);
+    return withCookie;
+  }
+
+  private async handleRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path.startsWith("/static/")) {

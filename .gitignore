@@ -10,3 +10,6 @@ coverage
 *.sqlite-wal
 .aider*
 .superpowers
+
+# Local copy of the ADMIN_KEY secret, for the operator only. Never commit.
+.admin-key.local

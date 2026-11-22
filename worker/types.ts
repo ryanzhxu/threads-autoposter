@@ -31,6 +31,8 @@ export interface Env {
   APP_URL: string;
   DEFAULT_TIME_ZONE: string;
   DRY_RUN_MODE?: string;
+  /** Gates the dashboard and every mutating route. Unset = locked. */
+  ADMIN_KEY?: string;
   THREADS_APP_ID?: string;
   THREADS_APP_SECRET?: string;
   THREADS_REDIRECT_URI?: string;

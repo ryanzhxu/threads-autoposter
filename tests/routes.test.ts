@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LinkRepository } from "../worker/links.js";
 import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
-import { createTestWorker, type TestWorker } from "./helpers/worker.js";
+import { createTestWorker, TEST_ADMIN_KEY, type TestWorker } from "./helpers/worker.js";
 
 const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/engagement", "/healthz"];
 
@@ -611,5 +611,48 @@ describe("the home worklist", () => {
       .map((heading) => html.indexOf(heading));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+});
+
+
+// Until 2026-11-21 every route below was reachable by anyone who knew the
+// workers.dev hostname — including the approve form, on a deployment holding
+// Threads OAuth with publish scope. These assert the gate from the outside,
+// through the real router, rather than trusting admin-gate.test.ts alone.
+describe("the admin gate, through the router", () => {
+  for (const path of ["/", "/drafts", "/settings", "/schedules", "/engagement"]) {
+    it(`refuses ${path} without a session`, async () => {
+      const response = await newWorker().getAnonymous(path);
+      expect(response.status).toBe(401);
+    });
+  }
+
+  it("refuses the approve form without a session", async () => {
+    const worker = newWorker();
+    const response = await worker.getAnonymous("/drafts/draft_x/approve", { method: "POST" });
+    expect(response.status).toBe(401);
+  });
+
+  it("still serves the health check, which has no secrets in it", async () => {
+    expect((await newWorker().getAnonymous("/healthz")).status).toBe(200);
+  });
+
+  it("still serves short links, where the code is the only credential", async () => {
+    // Unknown code, so a 404 from the handler is the pass: the point is that
+    // the gate did not turn it into a 401.
+    const response = await newWorker().getAnonymous("/r/mkt_zzzzzz");
+    expect(response.status).not.toBe(401);
+  });
+
+  it("lets the key in the query string establish a session", async () => {
+    const response = await newWorker().getAnonymous("/?admin_key=" + TEST_ADMIN_KEY);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Set-Cookie")).toContain("HttpOnly");
+  });
+
+  it("locks the deployment entirely when ADMIN_KEY is unset", async () => {
+    const worker = createTestWorker({ ADMIN_KEY: undefined });
+    openWorkers.push(worker);
+    expect((await worker.getAnonymous("/")).status).toBe(503);
   });
 });
