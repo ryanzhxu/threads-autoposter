@@ -5,7 +5,7 @@
   "compatibility_date": "2026-07-25",
   "workers_dev": true,
   "routes": [
-    { "pattern": "flywheel.ryanxu.dev", "custom_domain": true }
+    { "pattern": "ad.ryanxu.dev", "custom_domain": true }
   ],
   "observability": {
     "enabled": true,
@@ -17,7 +17,7 @@
   },
   "vars": {
     "APP_NAME": "Flywheel",
-    "APP_URL": "https://flywheel.ryanxu.dev",
+    "APP_URL": "https://ad.ryanxu.dev",
     "DEFAULT_TIME_ZONE": "America/Vancouver",
     "DRY_RUN_MODE": "true",
     "MEDIA_BASE_URL": "https://promo.quirky.gg",
