@@ -3,7 +3,7 @@
   "name": "threads-autoposter",
   "main": "worker/index.ts",
   "compatibility_date": "2026-07-25",
-  "workers_dev": true,
+  "workers_dev": false,
   "routes": [
     { "pattern": "ad.ryanxu.dev", "custom_domain": true }
   ],
