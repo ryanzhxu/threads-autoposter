@@ -552,6 +552,25 @@ describe("the home worklist", () => {
     expect(html).toContain("/approve");
   });
 
+  it("does not list a draft whose one-shot approval already published as needing approval", async () => {
+    // Approval is single-use and gets cleared the moment a schedule fires,
+    // so a draft that already published successfully looks identical to a
+    // genuinely-pending one by approved_at alone - it must be excluded by
+    // its settled publish_jobs row instead, or it would reappear forever.
+    const w = newWorker();
+    await w.postForm("/drafts/save", { body: "already posted for real" });
+    const id = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'already posted for real'").first<{ id: string }>())?.id as string;
+    await w.postForm(`/drafts/${id}/approve`, {});
+    // A trigger requires approval to still be set at insert time (real jobs
+    // are created before approval is consumed) - match that ordering, then
+    // clear approved_at to simulate consumeApproval() already having run.
+    w.db.exec(`INSERT INTO publish_jobs (id, draft_id, content_snapshot, segments_json, status, mode, created_at, updated_at)
+               VALUES ('j_done', '${id}', 'already posted for real', '["already posted for real"]', 'published', 'scheduled', 't', 't')`);
+    w.db.exec(`UPDATE drafts SET approved_at = NULL WHERE id = '${id}'`);
+    const html = await (await w.get("/")).text();
+    expect(html).not.toContain("already posted for real");
+  });
+
   it("does not list an approved draft as needing approval", async () => {
     const w = newWorker();
     await w.postForm("/drafts/save", { body: "already approved text" });

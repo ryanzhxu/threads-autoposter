@@ -603,7 +603,23 @@ export class WorkerApp {
         .filter((ms): ms is number => ms !== null)
         .sort((a, b) => a - b)[0];
 
-      const needsApproval = allDrafts.filter((d) => !d.approvedAt && d.body.trim());
+      // A draft's approval is single-use and gets cleared the moment its
+      // schedule fires, so every post that already went out correctly
+      // re-appears as "unapproved" forever after - a draft only ever reaches
+      // a 'published'/'simulated' job if it already had its one shot.
+      // Excluding those (rather than requiring a still-active schedule)
+      // keeps genuinely pending drafts visible: ones with no schedule yet
+      // (fresh drafts, migration-seeded ones) and blocked ones, since
+      // enqueueDueSchedules() throws ApprovalRequiredError before a job row
+      // is ever created.
+      const settledDraftIds = new Set(
+        (
+          await this.env.DB
+            .prepare("SELECT DISTINCT draft_id FROM publish_jobs WHERE status IN ('published', 'simulated')")
+            .all<{ draft_id: string }>()
+        ).results.map((r) => String(r.draft_id))
+      );
+      const needsApproval = allDrafts.filter((d) => !d.approvedAt && d.body.trim() && !settledDraftIds.has(d.id));
       const blockedRows = await this.env.DB
         .prepare("SELECT DISTINCT draft_id FROM blocked_publishes ORDER BY blocked_at DESC LIMIT 50")
         .all<{ draft_id: string }>();
