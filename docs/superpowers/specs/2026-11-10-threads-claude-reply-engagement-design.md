@@ -438,3 +438,23 @@ post ID, an auto-send step could be added back using the exact drafted
 text this pipeline already produces, with nothing else to change. If
 they can't, or don't reply, the draft-in-email / manual-post design
 above is the durable state, not a placeholder waiting to be replaced.
+
+## SocialAPI's answer, 2026-11-19: no, not on any tier
+
+Erwan from SocialAPI replied: no way, on any tier today, to resolve an
+arbitrary public Threads post's permalink to a `platform_post_id`. The
+send side already accepts any public post ID fine — the gap is entirely
+the permalink→ID lookup. Threads only exposes other accounts' posts
+through its keyword-search and profile-posts endpoints, and Meta hasn't
+approved those permissions for SocialAPI's own app yet; they plan to add
+a permalink lookup if/when that happens, with no ETA.
+
+This closes the open question from the previous section for good, not
+just for now: **the draft-in-email / manual-post design is the durable
+state.** Auto-send has no remaining path through SocialAPI. The only
+ways it could ever unblock: Meta grants SocialAPI's app those additional
+Threads permissions (outside Ryan's or this repo's control, no ETA), or
+Ryan independently files his own Meta Advanced Access review for
+`threads_content_publish`/`threads_manage_replies` — the exact path this
+whole SocialAPI detour was taken to avoid. Neither is worth building
+around; no code change follows from this answer.
