@@ -1,4 +1,5 @@
 import type { Env } from "../types.js";
+import { makeSubject } from "../make-subject.js";
 
 const RESEND_API_URL = "https://api.resend.com/emails";
 // Resend's sandbox sender - only delivers to the account's own verified
@@ -36,7 +37,7 @@ export class ResendClient {
       body: JSON.stringify({
         from: FROM_ADDRESS,
         to: [TO_ADDRESS],
-        subject: `${items.length} interesting AI-app post${items.length === 1 ? "" : "s"} today`,
+        subject: makeSubject("OK", "flywheel", "report", "interesting AI posts", `${items.length} today`),
         text
       })
     });

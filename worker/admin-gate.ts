@@ -8,10 +8,11 @@
  * are scanned, so that was the whole control.
  *
  * Cloudflare Access cannot cover this: its policies apply to hostnames in a
- * zone you control, and `threads-autoposter.rxlab.workers.dev` is not one.
- * Turning `workers_dev` off is also not available, because
- * `quirky/functions/stats.js` fetches `/api/schedule-feed` at exactly that
- * hostname. So the gate lives here, in the app.
+ * zone you control, and `threads-autoposter.rxlab.workers.dev` was not one.
+ * `workers_dev` has since been turned off (2026-11-23) once
+ * `quirky/functions/stats.js` was moved off that hostname onto the
+ * `ad.ryanxu.dev` custom domain, but the gate stays — a custom domain is
+ * still a public hostname, not a secret.
  *
  * It fails CLOSED when ADMIN_KEY is unset, which is the pattern app.ts
  * already uses for STATS_KEY: "if the secret is unset, every request is
