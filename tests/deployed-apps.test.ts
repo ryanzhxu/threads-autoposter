@@ -65,6 +65,26 @@ describe("Deployed Apps views", () => {
   });
 });
 
+describe("listDeployedApps Cloudflare request shape", () => {
+  it("never sends per_page to the Pages Projects endpoint (it 400s on that param), but does send it to Workers Scripts", async () => {
+    const requestedUrls: string[] = [];
+    const fetchImpl: FetchLike = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("/workers/scripts")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (url.includes("/pages/projects")) return new Response(JSON.stringify({ success: true, result: [] }));
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as FetchLike;
+
+    await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
+
+    const pagesUrl = requestedUrls.find((u) => u.includes("/pages/projects"));
+    const workersUrl = requestedUrls.find((u) => u.includes("/workers/scripts"));
+    expect(pagesUrl).not.toContain("per_page");
+    expect(workersUrl).toContain("per_page=100");
+  });
+});
+
 describe("Deployed Apps routes", () => {
   it("GET /deployed-apps renders a load-error state when Cloudflare env vars are missing", async () => {
     const { createTestWorker } = await import("./helpers/worker.js");

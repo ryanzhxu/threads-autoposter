@@ -56,10 +56,23 @@ a {
   background: var(--bg);
 }
 
+.nav > a:hover {
+  border-color: var(--ink);
+}
+
 .nav > a.active {
   color: #ffffff;
   background: var(--accent);
   border-color: var(--accent);
+}
+
+.nav > a.active:hover {
+  background: #2a2a2a;
+  border-color: #2a2a2a;
+}
+
+.nav-secondary a:hover {
+  text-decoration: underline;
 }
 
 .nav-secondary {
@@ -193,6 +206,20 @@ button.secondary,
 
 button.danger {
   background: var(--danger);
+}
+
+button:hover,
+.button:hover {
+  background: #2a2a2a;
+}
+
+button.secondary:hover,
+.button.secondary:hover {
+  background: rgba(16, 16, 16, 0.16);
+}
+
+button.danger:hover {
+  background: #c43240;
 }
 
 table {

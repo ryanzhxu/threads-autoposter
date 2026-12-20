@@ -139,4 +139,27 @@ describe("needs approval preview card", () => {
     const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
     expect(html).toContain('action="/drafts/d1/delete"');
   });
+
+  it("styles Edit as a button, consistent with Approve and Reject", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).toContain('<a class="button secondary" href="/drafts?draftId=d1">Edit</a>');
+  });
+
+  it("auto-links a bare domain in the body, matching how Threads renders a published post", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      needsApproval: [draftFixture({ body: "Check it out: playorbit.pages.dev/apps/cosmic today" })]
+    });
+    expect(html).toContain('<a href="https://playorbit.pages.dev/apps/cosmic" target="_blank" rel="noreferrer">playorbit.pages.dev/apps/cosmic</a>');
+  });
+
+  it("does not linkify plain decimals or initials", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      needsApproval: [draftFixture({ body: "Rated 4.5 stars, e.g. a great app" })]
+    });
+    expect(html).not.toMatch(/<a[^>]*>4\.5<\/a>/);
+    expect(html).not.toMatch(/<a[^>]*>e\.g\.?<\/a>/);
+    expect(html).toContain("Rated 4.5 stars, e.g. a great app");
+  });
 });

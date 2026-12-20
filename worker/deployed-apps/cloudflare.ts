@@ -57,8 +57,14 @@ export async function listDeployedApps(options: {
   // per_page=100 is cheap insurance against silently missing apps once the
   // account grows past one page; full pagination (looping through pages) is
   // out of scope at the current account size (4 Pages projects).
+  //
+  // The Pages Projects endpoint does NOT accept per_page at all - passing it
+  // returns HTTP 400 "Invalid list options" (Cloudflare error 8000024),
+  // confirmed against the live API. It always returns up to 10 projects per
+  // page with no way to raise that via query param; looping with `page` is
+  // the only way to see more than 10, which is explicitly out of scope here.
   const workers = await fetchList<WorkerScript>(`${accountBase}/workers/scripts?per_page=100`, options.apiToken, options.fetchImpl);
-  const pages = await fetchList<PagesProject>(`${accountBase}/pages/projects?per_page=100`, options.apiToken, options.fetchImpl);
+  const pages = await fetchList<PagesProject>(`${accountBase}/pages/projects`, options.apiToken, options.fetchImpl);
 
   const workerApps: DeployedApp[] = workers.map((w) => ({
     id: `worker:${w.id}`,
