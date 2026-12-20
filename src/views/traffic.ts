@@ -15,6 +15,7 @@ export interface TrafficPageInput {
   days: number;
   appName?: string;
   flash?: string;
+  loadError?: string;
 }
 
 const TIER_LABEL: Record<string, string> = {
@@ -125,29 +126,36 @@ function sourceBlock(sources: TrafficSource[]): string {
 }
 
 export function renderTrafficPage(input: TrafficPageInput): string {
-  const body = input.products
-    .map((entry) => {
-      const metrics = Object.keys(entry.series).sort();
-      return `
-        <article class="card" style="margin-bottom: 18px;">
-          <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px;">
-            <h2>${escapeHtml(entry.product.name)}</h2>
-            <a class="mono" href="${safeHref(entry.product.url)}">${escapeHtml(entry.product.url)}</a>
-          </div>
-          ${metrics.length === 0 ? `<p class="muted">No metrics recorded in the last ${input.days} days.</p>` : ""}
-          ${metrics.map((metric) => metricBlock(metric, entry.series[metric])).join("")}
-          <h3 style="margin-top:16px;">Sources</h3>
-          ${sourceBlock(entry.sources)}
-        </article>`;
-    })
-    .join("");
+  const body = input.loadError
+    ? `
+      <article class="card">
+        <h2>Traffic</h2>
+        <p class="pill error">Couldn't load deployed apps: ${escapeHtml(input.loadError)}</p>
+      </article>
+    `
+    : `<p class="muted">Last ${input.days} days. Cloudflare owns traffic metrics; app endpoints own product metrics. A day with no data is marked, never drawn as zero.</p>${input.products
+        .map((entry) => {
+          const metrics = Object.keys(entry.series).sort();
+          return `
+            <article class="card" style="margin-bottom: 18px;">
+              <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px;">
+                <h2>${escapeHtml(entry.product.name)}</h2>
+                <a class="mono" href="${safeHref(entry.product.url)}">${escapeHtml(entry.product.url)}</a>
+              </div>
+              ${metrics.length === 0 ? `<p class="muted">No metrics recorded in the last ${input.days} days.</p>` : ""}
+              ${metrics.map((metric) => metricBlock(metric, entry.series[metric])).join("")}
+              <h3 style="margin-top:16px;">Sources</h3>
+              ${sourceBlock(entry.sources)}
+            </article>`;
+        })
+        .join("")}`;
 
   return renderPage({
     title: "Traffic",
     active: "/traffic",
     appName: input.appName,
     flash: input.flash,
-    body: `<p class="muted">Last ${input.days} days. Cloudflare owns traffic metrics; app endpoints own product metrics. A day with no data is marked, never drawn as zero.</p>${body}`
+    body
   });
 }
 

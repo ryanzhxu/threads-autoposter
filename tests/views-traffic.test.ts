@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderLinksPage, renderProductsPage, renderTrafficPage, sparkline } from "../src/views/traffic.js";
-import type { Product, TrafficSource } from "../worker/traffic/repository.js";
+import { TrafficRepository, type Product, type TrafficSource } from "../worker/traffic/repository.js";
 
 const product: Product = {
   id: "prod_quirky", slug: "quirky", name: "Quirky", url: "https://quirky.gg",
@@ -88,6 +88,75 @@ describe("GET /traffic", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  // C1: a deployed app with no product_id of its own is joined to a products
+  // row by hostname, so its real series/sources show up instead of an
+  // always-empty "No metrics recorded" card. quirky.gg is the real pairing
+  // named in the design doc (Pages project "playorbit" -> quirky.gg).
+  it("joins a deployed app to its matching product by hostname and shows real metrics and sources", async () => {
+    const { createTestWorker } = await import("./helpers/worker.js");
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const requestUrl = String(input);
+      if (requestUrl.includes("/workers/scripts")) {
+        return new Response(JSON.stringify({ success: true, result: [] }));
+      }
+      if (requestUrl.includes("/pages/projects")) {
+        return new Response(JSON.stringify({
+          success: true,
+          result: [{
+            name: "playorbit",
+            domains: ["playorbit.pages.dev", "www.quirky.gg"],
+            latest_deployment: { latest_stage: { status: "success" }, modified_on: "2026-12-01T00:00:00Z" }
+          }]
+        }));
+      }
+      throw new Error(`unexpected fetch: ${requestUrl}`);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const w = createTestWorker({ CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct1" });
+      const today = new Date().toISOString().slice(0, 10);
+      // prod_quirky (seeded by migration 0004 with url https://quirky.gg) is the
+      // match for playorbit's "www.quirky.gg" domain once "www." is stripped.
+      await new TrafficRepository(w.db).upsertDaily("prod_quirky", [{ date: today, metric: "pageviews", value: 42, source: "cloudflare_zone" }]);
+      w.db.exec(
+        `INSERT INTO traffic_sources (id, product_id, kind, label, config_json, is_active, created_at, updated_at)
+         VALUES ('src_test', 'prod_quirky', 'cloudflare_zone', 'Quirky zone', '{}', 1, 't', 't')`
+      );
+
+      const html = await (await w.get("/traffic")).text();
+      expect(html).toContain("playorbit");
+      expect(html).toContain("42");
+      expect(html).toContain("Quirky zone");
+      expect(html).not.toContain("No metrics recorded");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // I3: a Cloudflare failure (or missing config) must surface as a visible
+  // error, not silently render an empty apps list.
+  describe("surfaces a load error instead of an empty apps list", () => {
+    it("when CF_API_TOKEN/CF_ACCOUNT_ID are missing", async () => {
+      const { createTestWorker } = await import("./helpers/worker.js");
+      const w = createTestWorker({ CF_API_TOKEN: undefined, CF_ACCOUNT_ID: undefined });
+      const html = await (await w.get("/traffic")).text();
+      expect(html).toMatch(/couldn.t load|not configured/i);
+    });
+
+    it("when listDeployedApps throws", async () => {
+      const { createTestWorker } = await import("./helpers/worker.js");
+      const fetchImpl = vi.fn(async () => new Response("nope", { status: 500 }));
+      vi.stubGlobal("fetch", fetchImpl);
+      try {
+        const w = createTestWorker({ CF_API_TOKEN: "bad", CF_ACCOUNT_ID: "acct1" });
+        const html = await (await w.get("/traffic")).text();
+        expect(html).toMatch(/couldn.t load/i);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 });
 

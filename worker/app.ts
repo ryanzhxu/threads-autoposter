@@ -78,6 +78,18 @@ async function generateDraft(input: { topic: string; sourceUrl: string; audience
   }
 }
 
+// Normalizes a URL down to a comparable hostname: lowercased, with a leading
+// "www." stripped on either side, so a DeployedApp's url (from Cloudflare)
+// and a products row's url (hand-entered) can be joined even when one has
+// "www." and the other doesn't.
+function hostnameOf(rawUrl: string): string | null {
+  try {
+    return new URL(rawUrl).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
 function renderFlash(path: string, message: string): string {
   const url = new URL(path, "https://threads-autoposter.invalid");
   url.searchParams.set("flash", message);
@@ -702,32 +714,56 @@ export class WorkerApp {
 
     if (request.method === "GET" && path === "/traffic") {
       const days = 30;
+      const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
 
-      // Traffic now lists apps straight from Cloudflare (Task 4's listDeployedApps),
-      // not the manually-maintained products table. A DeployedApp has no product_id,
-      // so there is no key to look up its series/sources in TrafficRepository yet —
-      // each entry renders with an empty series/sources, which the view already shows
-      // as "No metrics recorded" / "No data". Wiring real per-app metrics is deferred.
+      // Traffic lists apps straight from Cloudflare (Task 4's listDeployedApps),
+      // not the manually-maintained products table. A DeployedApp has no product_id
+      // of its own, so each one is joined below to a products row by hostname to
+      // recover its real series/sources.
       let apps: DeployedApp[] = [];
-      if (this.env.CF_API_TOKEN && this.env.CF_ACCOUNT_ID) {
+      let loadError: string | undefined;
+      if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) {
+        loadError = "Cloudflare is not configured (CF_API_TOKEN/CF_ACCOUNT_ID missing).";
+      } else {
         try {
           apps = await listDeployedApps({ accountId: this.env.CF_ACCOUNT_ID, apiToken: this.env.CF_API_TOKEN });
-        } catch {
-          apps = [];
+        } catch (error) {
+          loadError = error instanceof Error ? error.message : String(error);
         }
       }
 
-      const products = apps.map((app) => ({
-        // Every Worker-type DeployedApp has url: null (hardcoded in listDeployedApps),
-        // so this is the common case, not an edge case. "—" matches the convention
-        // deployed-apps.ts already uses for the same null-url case, instead of an
-        // empty href="#" anchor with no visible link text.
-        product: { name: app.name, url: app.url ?? "—" },
-        series: {},
-        sources: []
-      }));
+      const traffic = new TrafficRepository(this.env.DB);
+      const [allSources, allProducts] = await Promise.all([traffic.listActiveSources(), traffic.listProducts()]);
 
-      return html(renderTrafficPage({ appName, products, days, flash: url.searchParams.get("flash") ?? undefined }));
+      // Each deployed app is joined to a products row by hostname (ignoring a
+      // leading "www." on either side), the only thing a DeployedApp and a
+      // Product share. A match gets its real series/sources looked up by the
+      // matched product's id, the same way the pre-Deployed-Apps code looked
+      // them up directly; no match keeps the existing empty series/sources,
+      // which the view already shows as "No metrics recorded" / "No data".
+      const products = await Promise.all(
+        apps.map(async (app) => {
+          // Every Worker-type DeployedApp has url: null (hardcoded in listDeployedApps),
+          // so this is the common case, not an edge case. "—" matches the convention
+          // deployed-apps.ts already uses for the same null-url case, instead of an
+          // empty href="#" anchor with no visible link text.
+          const product = { name: app.name, url: app.url ?? "—" };
+          const appHost = app.url ? hostnameOf(app.url) : null;
+          const matched = appHost ? allProducts.find((p) => hostnameOf(p.url) === appHost) : undefined;
+          if (!matched) return { product, series: {}, sources: [] };
+
+          const metrics = [...new Set((await traffic.listDaily(matched.id, since)).map((p) => p.metric))];
+          const series: Record<string, Array<{ date: string; value: number | null }>> = {};
+          await Promise.all(
+            metrics.map(async (metric) => {
+              series[metric] = await traffic.seriesFor(matched.id, metric, since);
+            })
+          );
+          return { product, series, sources: allSources.filter((s) => s.productId === matched.id) };
+        })
+      );
+
+      return html(renderTrafficPage({ appName, products, days, loadError, flash: url.searchParams.get("flash") ?? undefined }));
     }
 
     if (request.method === "GET" && path === "/products") {
