@@ -184,9 +184,13 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
    * method. Inline #hashtags in the body are "kept for backwards compatibility" and
    * forbid spaces — which is why phrase tags like "daily games" had to be collapsed
    * before. The parameter accepts 1-50 chars including spaces; no periods or ampersands.
-   * One tag per post, so it rides on the first segment only.
+   * Meta allows only one topic_tag per post and silently accepts an untagged post, so an
+   * untagged topic_tag here would otherwise ship a post with no community placement at all.
+   * Required, not optional, for that reason: every post must carry a tag.
    */
-  async publishThread(accessToken: string, segments: string[], mediaUrl?: string, topicTag?: string): Promise<{ postId: string; permalink: string }> {
+  async publishThread(accessToken: string, segments: string[], mediaUrl: string | undefined, topicTag: string): Promise<{ postId: string; permalink: string }> {
+    const cleanTopicTag = topicTag.replace(/[.&]/g, "").trim().slice(0, 50);
+    if (!cleanTopicTag) throw new Error("publishThread requires a non-empty topicTag");
     const mediaKind = mediaUrl ? await this.assertMediaReachable(mediaUrl) : undefined;
     let replyToId = "";
     let firstPostId = "";
@@ -195,10 +199,7 @@ export class WorkerThreadsClient implements AsyncThreadsPublisher {
       const attachMedia = Boolean(mediaUrl) && index === 0;
       const createBody = new URLSearchParams({ media_type: attachMedia ? (mediaKind === "image" ? "IMAGE" : "VIDEO") : "TEXT", text: segment, access_token: accessToken });
       if (attachMedia) createBody.set(mediaKind === "image" ? "image_url" : "video_url", mediaUrl as string);
-      if (topicTag && index === 0) {
-        const clean = topicTag.replace(/[.&]/g, "").trim().slice(0, 50);
-        if (clean) createBody.set("topic_tag", clean);
-      }
+      if (index === 0) createBody.set("topic_tag", cleanTopicTag);
       if (replyToId) createBody.set("reply_to_id", replyToId);
       const createResponse = await this.fetcher(`${this.env.THREADS_API_BASE_URL}/me/threads`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: createBody });
       if (!createResponse.ok) throw providerError(createResponse.status, await createResponse.text(), "/me/threads");

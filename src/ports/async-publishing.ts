@@ -34,5 +34,5 @@ export interface PublishJobRepository {
 }
 
 export interface AsyncThreadsPublisher {
-  publishThread(accessToken: string, segments: string[], mediaUrl?: string): Promise<{ postId: string; permalink: string }>;
+  publishThread(accessToken: string, segments: string[], mediaUrl: string | undefined, topicTag: string): Promise<{ postId: string; permalink: string }>;
 }

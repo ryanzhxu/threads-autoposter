@@ -51,7 +51,7 @@ describe("publishing a text post through a container that Meta has not settled y
     const { fetcher, calls } = fakeThreads(["missing", "ok"]);
     const client = new WorkerThreadsClient(env, fetcher, async () => {});
 
-    const result = await client.publishThread("tok", ["hello"]);
+    const result = await client.publishThread("tok", ["hello"], undefined, "Games");
 
     expect(result.postId).toBe("post-1");
     expect(publishCalls(calls)).toBe(2);
@@ -63,7 +63,7 @@ describe("publishing a text post through a container that Meta has not settled y
     const { fetcher, calls } = fakeThreads(["missing", "missing", "missing", "missing"]);
     const client = new WorkerThreadsClient(env, fetcher, async () => {});
 
-    await expect(client.publishThread("tok", ["hello"])).rejects.toThrow(/me\/threads_publish/);
+    await expect(client.publishThread("tok", ["hello"], undefined, "Games")).rejects.toThrow(/me\/threads_publish/);
     expect(publishCalls(calls)).toBe(3);
   });
 
@@ -71,8 +71,18 @@ describe("publishing a text post through a container that Meta has not settled y
     const { fetcher, calls } = fakeThreads(["expired"]);
     const client = new WorkerThreadsClient(env, fetcher, async () => {});
 
-    await expect(client.publishThread("tok", ["hello"])).rejects.toThrow(/Session has expired/);
+    await expect(client.publishThread("tok", ["hello"], undefined, "Games")).rejects.toThrow(/Session has expired/);
     expect(publishCalls(calls)).toBe(1);
+  });
+});
+
+describe("every post must carry a topic tag", () => {
+  it("rejects publishing without a topic tag before calling Meta", async () => {
+    const { fetcher, calls } = fakeThreads(["ok"]);
+    const client = new WorkerThreadsClient(env, fetcher, async () => {});
+
+    await expect(client.publishThread("tok", ["hello"], undefined, "")).rejects.toThrow(/topicTag/);
+    expect(calls.length).toBe(0);
   });
 });
 
@@ -81,7 +91,7 @@ describe("attaching media to a post", () => {
     const { fetcher, bodies } = fakeThreads(["ok"], "image/png");
     const client = new WorkerThreadsClient(env, fetcher, async () => {});
 
-    await client.publishThread("tok", ["hello"], "https://example.com/og/hub.png");
+    await client.publishThread("tok", ["hello"], "https://example.com/og/hub.png", "Games");
 
     const createBody = new URLSearchParams(bodies[0]);
     expect(createBody.get("media_type")).toBe("IMAGE");
@@ -93,7 +103,7 @@ describe("attaching media to a post", () => {
     const { fetcher, bodies } = fakeThreads(["ok"], "video/mp4");
     const client = new WorkerThreadsClient(env, fetcher, async () => {});
 
-    await client.publishThread("tok", ["hello"], "https://example.com/clip.mp4");
+    await client.publishThread("tok", ["hello"], "https://example.com/clip.mp4", "Games");
 
     const createBody = new URLSearchParams(bodies[0]);
     expect(createBody.get("media_type")).toBe("VIDEO");
