@@ -16,7 +16,7 @@ import { D1EngagementRepository } from "./engagement/repository.js";
 import { AnthropicEngagementClient } from "./engagement/anthropic.js";
 import { ResendClient } from "./engagement/resend.js";
 import { runDailyEngagement } from "./engagement/run.js";
-import { listDeployedApps } from "./deployed-apps/cloudflare.js";
+import { listDeployedApps, type DeployedApp } from "./deployed-apps/cloudflare.js";
 import type { Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
@@ -701,28 +701,27 @@ export class WorkerApp {
     }
 
     if (request.method === "GET" && path === "/traffic") {
-      const traffic = new TrafficRepository(this.env.DB);
       const days = 30;
-      const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-      const [allSources, allProducts] = await Promise.all([traffic.listActiveSources(), traffic.listProducts()]);
 
-      // Per-product work is independent, and within a product each metric's series is
-      // an independent D1 round trip: run both fan-outs concurrently instead of awaiting
-      // one at a time. Promise.all preserves array order, so products stay in
-      // listProducts order and each series lands under its own metric key regardless of
-      // which round trip finishes first.
-      const products = await Promise.all(
-        allProducts.map(async (product) => {
-          const metrics = [...new Set((await traffic.listDaily(product.id, since)).map((p) => p.metric))];
-          const series: Record<string, Array<{ date: string; value: number | null }>> = {};
-          await Promise.all(
-            metrics.map(async (metric) => {
-              series[metric] = await traffic.seriesFor(product.id, metric, since);
-            })
-          );
-          return { product, series, sources: allSources.filter((s) => s.productId === product.id) };
-        })
-      );
+      // Traffic now lists apps straight from Cloudflare (Task 4's listDeployedApps),
+      // not the manually-maintained products table. A DeployedApp has no product_id,
+      // so there is no key to look up its series/sources in TrafficRepository yet —
+      // each entry renders with an empty series/sources, which the view already shows
+      // as "No metrics recorded" / "No data". Wiring real per-app metrics is deferred.
+      let apps: DeployedApp[] = [];
+      if (this.env.CF_API_TOKEN && this.env.CF_ACCOUNT_ID) {
+        try {
+          apps = await listDeployedApps({ accountId: this.env.CF_ACCOUNT_ID, apiToken: this.env.CF_API_TOKEN });
+        } catch {
+          apps = [];
+        }
+      }
+
+      const products = apps.map((app) => ({
+        product: { name: app.name, url: app.url ?? "" },
+        series: {},
+        sources: []
+      }));
 
       return html(renderTrafficPage({ appName, products, days, flash: url.searchParams.get("flash") ?? undefined }));
     }

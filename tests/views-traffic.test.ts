@@ -56,6 +56,16 @@ describe("sparkline", () => {
   });
 });
 
+describe("GET /traffic", () => {
+  it("lists deployed apps by name, not the manually-added Products list", async () => {
+    const { createTestWorker } = await import("./helpers/worker.js");
+    const w = createTestWorker({ CF_API_TOKEN: undefined, CF_ACCOUNT_ID: undefined }); // forces an empty/safe deployed-apps list
+    w.db.exec(`INSERT INTO products (id, slug, name, url, status, created_at, updated_at) VALUES ('p1','manualapp','Manual App Not From Cloudflare','https://example.com','active','t','t')`);
+    const html = await (await w.get("/traffic")).text();
+    expect(html).not.toContain("Manual App Not From Cloudflare");
+  });
+});
+
 describe("renderTrafficPage", () => {
   const base = {
     days: 30,

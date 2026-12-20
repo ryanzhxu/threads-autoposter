@@ -3,7 +3,9 @@ import type { Product, TrafficSource } from "../../worker/traffic/repository.js"
 import type { Link } from "../../worker/links.js";
 
 export interface ProductTraffic {
-  product: Product;
+  // Narrowed to the fields this view actually reads, so either a Product
+  // (legacy) or a DeployedApp (Task 6) can be passed in without a new type.
+  product: { name: string; url: string };
   series: Record<string, Array<{ date: string; value: number | null }>>;
   sources: TrafficSource[];
 }
