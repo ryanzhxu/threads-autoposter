@@ -1,0 +1,19 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+const css = readFileSync(new URL("../src/public/styles/app.css", import.meta.url), "utf8");
+
+describe("Theme A tokens", () => {
+  it("uses the Theme A palette, not the old warm cream/terracotta one", () => {
+    expect(css).toContain("--bg: #ffffff");
+    expect(css).toContain("--ink: #101010");
+    expect(css).toContain("--accent: #000000");
+    expect(css).toContain("--line: #e5e5e5");
+    expect(css).not.toContain("#c85c2c");
+    expect(css).not.toContain("Iowan Old Style");
+  });
+
+  it("uses Helvetica Neue as the body font", () => {
+    expect(css).toMatch(/font-family:\s*"Helvetica Neue"/);
+  });
+});
