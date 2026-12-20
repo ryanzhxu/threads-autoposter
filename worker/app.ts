@@ -1,6 +1,7 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
 import { renderComposePage } from "../src/views/compose.js";
-import { renderDashboardPage, renderDraftsPage, renderHistoryPage, renderPage, renderSchedulesPage, renderSettingsPage } from "../src/views/render.js";
+import { renderDashboardPage, renderDraftsPage, renderPage, renderSettingsPage } from "../src/views/render.js";
+import { renderScheduledHistoryPage } from "../src/views/scheduled-history.js";
 import { renderEngagementPage } from "../src/views/engagement.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
@@ -807,8 +808,7 @@ export class WorkerApp {
       const selected = url.searchParams.get("draftId");
       return html(renderDraftsPage({ appName, drafts: await drafts.listDrafts(), selectedDraft: selected ? await drafts.getDraft(selected) : null, settings: current, flash: url.searchParams.get("flash") ?? undefined }));
     }
-    if (request.method === "GET" && path === "/schedules") return html(renderSchedulesPage({ appName, drafts: await drafts.listDrafts(), schedules: await schedules.listSchedules(), defaultTimeZone: this.env.DEFAULT_TIME_ZONE, flash: url.searchParams.get("flash") ?? undefined }));
-    if (request.method === "GET" && path === "/history") return html(renderHistoryPage({ appName, jobs: await jobs.listRecentJobs(50), flash: url.searchParams.get("flash") ?? undefined }));
+    if (request.method === "GET" && path === "/scheduled") return html(renderScheduledHistoryPage({ appName, drafts: await drafts.listDrafts(), schedules: await schedules.listSchedules(), jobs: await jobs.listRecentJobs(50), defaultTimeZone: this.env.DEFAULT_TIME_ZONE, flash: url.searchParams.get("flash") ?? undefined }));
     if (request.method === "GET" && path === "/settings") {
       const connection = await settings.getThreadsConnection();
       return html(renderSettingsPage({ appName, settings: await settings.getSettings(), connectionLabel: connection?.accountName || connection?.accountId || "Not connected", hasThreadsEnv: Boolean(this.env.THREADS_APP_ID && this.env.THREADS_APP_SECRET && this.env.THREADS_REDIRECT_URI), hasGeminiEnv: Boolean(this.env.GEMINI_API_KEY), flash: url.searchParams.get("flash") ?? undefined }));
@@ -880,15 +880,15 @@ export class WorkerApp {
         }
         throw error;
       }
-      return redirect("/history?flash=Publish%20job%20queued.");
+      return redirect("/scheduled?flash=Publish%20job%20queued.");
     }
     if (request.method === "POST" && path === "/schedules") {
       const input = await form(request);
       await schedules.createSchedule({ draftId: input.get("draftId") ?? "", label: input.get("label") ?? "", scheduleType: (input.get("scheduleType") ?? "once") as Schedule["scheduleType"], runAt: input.get("runAt") ? new Date(input.get("runAt") as string).toISOString() : null, weekdays: input.get("weekdays") ?? "", timeOfDay: input.get("timeOfDay") ?? "", timeZone: input.get("timeZone") || this.env.DEFAULT_TIME_ZONE, autoPublish: input.has("autoPublish") });
-      return redirect("/schedules?flash=Schedule%20created.");
+      return redirect("/scheduled?flash=Schedule%20created.");
     }
     const scheduleDelete = path.match(/^\/schedules\/([^/]+)\/delete$/);
-    if (request.method === "POST" && scheduleDelete) { await schedules.deleteSchedule(scheduleDelete[1]); return redirect("/schedules?flash=Schedule%20deleted."); }
+    if (request.method === "POST" && scheduleDelete) { await schedules.deleteSchedule(scheduleDelete[1]); return redirect("/scheduled?flash=Schedule%20deleted."); }
     if (request.method === "POST" && path === "/settings") {
       // The main settings form has no engagementEnabled checkbox (that lives on
       // /engagement). Read the current value and keep it, so saving this form

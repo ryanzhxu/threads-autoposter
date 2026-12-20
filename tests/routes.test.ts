@@ -6,7 +6,7 @@ import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, TEST_ADMIN_KEY, type TestWorker } from "./helpers/worker.js";
 
-const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/engagement", "/healthz"];
+const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/scheduled", "/settings", "/engagement", "/healthz"];
 
 // Every test builds its worker through this wrapper instead of calling
 // createTestWorker() directly, so its D1 handle (node:sqlite, in-memory) gets
