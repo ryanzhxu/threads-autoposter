@@ -19,6 +19,7 @@
 
 body {
   margin: 0;
+  display: flex;
   font-family: "Helvetica Neue", Arial, sans-serif;
   background: var(--bg);
   color: var(--ink);
@@ -29,41 +30,26 @@ a {
 }
 
 .shell {
-  width: min(1180px, calc(100% - 32px));
-  margin: 0 auto;
-  padding: 32px 0 64px;
-}
-
-.hero {
-  padding: 28px;
-  border: 1px solid var(--line);
-  border-radius: calc(var(--radius) + 8px);
-  background: var(--bg);
-}
-
-.hero h1 {
-  margin: 0 0 8px;
-  font-size: clamp(2rem, 4vw, 3.8rem);
-  line-height: 0.95;
-}
-
-.hero p {
-  margin: 0;
-  color: var(--muted);
-  max-width: 760px;
+  flex: 1;
+  padding: 40px 48px;
 }
 
 .nav {
+  width: 240px;
+  flex-shrink: 0;
+  background: var(--card);
+  border-right: 1px solid var(--line);
+  padding: 28px 20px;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin: 18px 0 26px;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .nav a {
+  display: block;
   text-decoration: none;
   padding: 10px 14px;
-  border-radius: 999px;
+  border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--bg);
 }
@@ -72,6 +58,13 @@ a {
   color: #ffffff;
   background: var(--accent);
   border-color: var(--accent);
+}
+
+.nav-secondary {
+  margin-top: auto;
+  padding-top: 20px;
+  font-size: 0.85rem;
+  line-height: 1.6;
 }
 
 .grid {
@@ -222,14 +215,6 @@ td {
   .grid.two,
   .grid.three {
     grid-template-columns: 1fr;
-  }
-
-  .shell {
-    width: min(100% - 20px, 1180px);
-  }
-
-  .hero {
-    padding: 22px;
   }
 }
 

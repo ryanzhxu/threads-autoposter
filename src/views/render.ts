@@ -63,29 +63,43 @@ function generationPill(mode: Draft["generationMode"]): string {
 }
 
 function nav(active: string): string {
-  const items = [
-    ["/", "Overview"],
+  const primary = [
+    ["/", "Needs approval"],
+    ["/scheduled", "Scheduled & history"],
+    ["/deployed-apps", "Deployed apps"],
+    ["/traffic", "Traffic"]
+  ];
+  const secondary = [
     ["/compose", "Compose"],
-    ["/traffic", "Traffic"],
-    ["/products", "Products"],
-    ["/links", "Links"],
-    ["/drafts", "Drafts"],
-    ["/schedules", "Schedules"],
-    ["/history", "History"],
     ["/settings", "Settings"],
-    ["/engagement", "Engagement"]
+    ["/engagement", "Engagement"],
+    ["/links", "Links"]
   ];
 
   return `
     <nav class="nav">
-      ${items
+      ${primary
         .map(([href, label]) => `<a href="${href}" class="${active === href ? "active" : ""}">${label}</a>`)
         .join("")}
+      <div class="nav-secondary">
+        ${secondary
+          .map(([href, label]) =>
+            active === href ? `<strong><a href="${href}">${label}</a></strong>` : `<span class="muted">${label}</span>`
+          )
+          .join(" · ")}
+      </div>
     </nav>
   `;
 }
 
-export function renderPage(input: { title: string; body: string; active: string; flash?: string; appName?: string }): string {
+export function renderPage(input: {
+  title: string;
+  body: string;
+  active: string;
+  flash?: string;
+  appName?: string;
+  showBackLink?: boolean;
+}): string {
   const appName = input.appName ?? DEFAULT_APP_NAME;
   return `<!DOCTYPE html>
     <html lang="en">
@@ -96,13 +110,10 @@ export function renderPage(input: { title: string; body: string; active: string;
         <link rel="stylesheet" href="/static/styles/app.css" />
       </head>
       <body>
+        ${nav(input.active)}
         <main class="shell">
-          <section class="hero">
-            <h1>${escapeHtml(appName)}</h1>
-            <p>Watch traffic across the app portfolio, prepare promotion, and measure what worked.</p>
-          </section>
-          ${nav(input.active)}
           ${input.flash ? `<div class="flash">${escapeHtml(input.flash)}</div>` : ""}
+          ${input.showBackLink ? '<a href="/">‹ Back to Needs approval</a>' : ""}
           ${input.body}
         </main>
         <script src="/static/scripts/app.js"></script>
@@ -241,6 +252,7 @@ export function renderDraftsPage(input: {
     active: "/drafts",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <section class="grid two">
         <article class="card">

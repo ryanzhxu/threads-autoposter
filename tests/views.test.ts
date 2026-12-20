@@ -54,11 +54,18 @@ describe("app shell", () => {
     expect(html).not.toContain("Gemini edition");
   });
 
-  it("links to traffic, products, and links", () => {
-    const html = renderPage({ title: "Overview", body: "", active: "/" });
-    for (const href of ["/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings"]) {
+  it("primary sidebar has exactly the four cut-down items", () => {
+    const html = renderPage({ title: "T", body: "", active: "/" });
+    for (const href of ["/", "/scheduled", "/deployed-apps", "/traffic"]) {
       expect(html).toContain(`href="${href}"`);
     }
+    expect(html).not.toContain('href="/compose"');
+  });
+
+  it("secondary pages link out from a footer row and show a back link", () => {
+    const html = renderPage({ title: "Compose", body: "", active: "/compose", showBackLink: true });
+    expect(html).toContain('href="/compose"');
+    expect(html).toMatch(/back to needs approval/i);
   });
 
   it("marks the active nav item", () => {

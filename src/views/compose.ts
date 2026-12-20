@@ -20,6 +20,7 @@ export function renderComposePage(input: ComposePageInput): string {
     active: "/compose",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <article class="card">
         <h2>Compose a post</h2>

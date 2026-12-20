@@ -171,6 +171,7 @@ export function renderProductsPage(input: {
     active: "/products",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <article class="card">
         <h2>Registry</h2>
@@ -220,6 +221,7 @@ export function renderLinksPage(input: {
     active: "/links",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <article class="card">
         <h2>Tagged short links</h2>
