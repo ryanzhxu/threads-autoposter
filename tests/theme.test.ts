@@ -16,4 +16,9 @@ describe("Theme A tokens", () => {
   it("uses Helvetica Neue as the body font", () => {
     expect(css).toMatch(/font-family:\s*"Helvetica Neue"/);
   });
+
+  it("gives buttons and nav links a real hover state", () => {
+    expect(css).toMatch(/button:hover,\s*\n\.button:hover\s*\{/);
+    expect(css).toMatch(/\.nav > a:hover\s*\{/);
+  });
 });

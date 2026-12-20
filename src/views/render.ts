@@ -42,6 +42,26 @@ export function safeHref(url: string): string {
   return "#";
 }
 
+// Matches a bare domain-like token (playorbit.pages.dev/apps/cosmic) or a
+// full http(s) URL, requiring an alphabetic TLD-like final segment so plain
+// decimals/initials (3.5, e.g., U.S.) never match. Threads itself auto-links
+// bare domains in a published post's body - the "real post preview" this
+// renders needs to show the same thing, not plain escaped text.
+const URL_LIKE = /((?:https?:\/\/)?[a-zA-Z0-9][\w-]*(?:\.[a-zA-Z0-9][\w-]*)*\.[a-zA-Z]{2,}(?:\/[^\s]*)?)/g;
+
+export function linkifyBody(body: string): string {
+  return body
+    .split(URL_LIKE)
+    .map((part, index) => {
+      // split() with one capturing group interleaves [text, match, text, match, ...];
+      // odd indices are the URL-like matches.
+      if (index % 2 === 0) return escapeHtml(part);
+      const href = /^https?:\/\//.test(part) ? part : `https://${part}`;
+      return `<a href="${safeHref(href)}" target="_blank" rel="noreferrer">${escapeHtml(part)}</a>`;
+    })
+    .join("");
+}
+
 export function statusPill(status: string): string {
   const tone =
     status === "published" || status === "ready"
@@ -174,7 +194,7 @@ export function renderDashboardPage(input: {
                   </div>
                 </div>
                 ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
-                <p style="white-space: pre-wrap;">${escapeHtml(draft.body)}</p>
+                <p style="white-space: pre-wrap;">${linkifyBody(draft.body)}</p>
                 ${segments.length > 1 ? `<p class="muted">Posts as a ${segments.length}-part thread</p>` : ""}
                 ${topic
                   ? `<p class="muted">Posts to topic: ${escapeHtml(topic)}</p>`
@@ -187,7 +207,7 @@ export function renderDashboardPage(input: {
                 <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete">
                   <button class="secondary" data-confirm="Reject and delete this draft?">Reject</button>
                 </form>
-                <a href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
+                <a class="button secondary" href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
               </div>
             </div>`;
           })

@@ -5,6 +5,7 @@ import { LinkRepository } from "../worker/links.js";
 import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, TEST_ADMIN_KEY, type TestWorker } from "./helpers/worker.js";
+import { linkifyBody } from "../src/views/render.js";
 
 const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/scheduled", "/settings", "/engagement", "/healthz"];
 
@@ -605,7 +606,11 @@ describe("the home worklist", () => {
     ).results;
     expect(campaignDrafts.length).toBeGreaterThan(0);
     for (const draft of campaignDrafts) {
-      expect(html).toContain(draft.body);
+      // The card now auto-links bare domains in the body (matching how
+      // Threads renders a published post), so the raw body string no longer
+      // appears byte-for-byte - compare against the same linkified form the
+      // view actually produces.
+      expect(html).toContain(linkifyBody(draft.body));
     }
 
     const approveFormCount = html.split('/approve"').length - 1;
