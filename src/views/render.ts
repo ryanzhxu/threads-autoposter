@@ -84,7 +84,9 @@ function nav(active: string): string {
       <div class="nav-secondary">
         ${secondary
           .map(([href, label]) =>
-            active === href ? `<strong><a href="${href}">${label}</a></strong>` : `<span class="muted">${label}</span>`
+            active === href
+              ? `<strong><a href="${href}">${label}</a></strong>`
+              : `<a href="${href}" class="muted">${label}</a>`
           )
           .join(" · ")}
       </div>

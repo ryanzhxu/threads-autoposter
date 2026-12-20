@@ -45,7 +45,7 @@ a {
   gap: 6px;
 }
 
-.nav a {
+.nav > a {
   display: block;
   text-decoration: none;
   padding: 10px 14px;
@@ -54,7 +54,7 @@ a {
   background: var(--bg);
 }
 
-.nav a.active {
+.nav > a.active {
   color: #ffffff;
   background: var(--accent);
   border-color: var(--accent);
@@ -65,6 +65,14 @@ a {
   padding-top: 20px;
   font-size: 0.85rem;
   line-height: 1.6;
+}
+
+.nav-secondary a {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: none;
+  text-decoration: none;
 }
 
 .grid {

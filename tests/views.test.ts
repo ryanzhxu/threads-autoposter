@@ -56,16 +56,24 @@ describe("app shell", () => {
 
   it("primary sidebar has exactly the four cut-down items", () => {
     const html = renderPage({ title: "T", body: "", active: "/" });
+    const primarySection = html.split('<div class="nav-secondary">')[0];
     for (const href of ["/", "/scheduled", "/deployed-apps", "/traffic"]) {
-      expect(html).toContain(`href="${href}"`);
+      expect(primarySection).toContain(`href="${href}"`);
     }
-    expect(html).not.toContain('href="/compose"');
+    expect(primarySection).not.toContain('href="/compose"');
   });
 
   it("secondary pages link out from a footer row and show a back link", () => {
     const html = renderPage({ title: "Compose", body: "", active: "/compose", showBackLink: true });
     expect(html).toContain('href="/compose"');
     expect(html).toMatch(/back to needs approval/i);
+  });
+
+  it("secondary footer nav items remain real links when not the active page", () => {
+    const html = renderPage({ title: "T", body: "", active: "/" });
+    for (const href of ["/compose", "/settings", "/engagement", "/links"]) {
+      expect(html).toContain(`href="${href}"`);
+    }
   });
 
   it("marks the active nav item", () => {
