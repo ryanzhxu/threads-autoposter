@@ -151,7 +151,7 @@ export function renderDashboardPage(input: {
   appName?: string;
 }): string {
   return renderPage({
-    title: "Overview",
+    title: "Needs approval",
     active: "/",
     appName: input.appName,
     body: `
@@ -174,7 +174,7 @@ export function renderDashboardPage(input: {
                   </div>
                 </div>
                 ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
-                <p>${escapeHtml(draft.body)}</p>
+                <p style="white-space: pre-wrap;">${escapeHtml(draft.body)}</p>
                 ${segments.length > 1 ? `<p class="muted">Posts as a ${segments.length}-part thread</p>` : ""}
                 ${topic
                   ? `<p class="muted">Posts to topic: ${escapeHtml(topic)}</p>`
@@ -247,7 +247,10 @@ export function renderDraftsPage(input: {
   appName?: string;
 }): string {
   const draft = input.selectedDraft;
-  const segmentPreview = draft ? splitThreadSegments(draft.body, draft.hashtags) : [];
+  // Matches the real publish segmentation (enqueueJob in worker/app.ts, and
+  // the Needs Approval card above) — the tag rides on topic_tag, not inline
+  // text, so it must never affect where a thread splits into segments.
+  const segmentPreview = draft ? splitThreadSegments(draft.body, "") : [];
 
   return renderPage({
     title: "Drafts",
@@ -281,7 +284,7 @@ export function renderDraftsPage(input: {
             <label>Title<input name="title" value="${escapeHtml(draft?.title ?? "")}" /></label>
             <label>Prompt<textarea name="prompt">${escapeHtml(draft?.prompt ?? "")}</textarea></label>
             <label>Body<textarea name="body" required>${escapeHtml(draft?.body ?? "")}</textarea></label>
-            <label>Hashtags<input name="hashtags" value="${escapeHtml(draft?.hashtags ?? "")}" placeholder="#threads #ai" /></label>
+            <label>Topic tag<input name="hashtags" value="${escapeHtml(draft?.hashtags ?? "")}" placeholder="buildinpublic" /><span class="muted">Threads only uses one tag per post — no "#", 50 characters max.</span></label>
             <label>Source URL<input name="sourceUrl" value="${escapeHtml(draft?.sourceUrl ?? "")}" /></label>
             <label>Audience<input name="audience" value="${escapeHtml(draft?.audience ?? "")}" /></label>
             <label>Tone<input name="tone" value="${escapeHtml(draft?.tone ?? "")}" /></label>
@@ -349,6 +352,7 @@ export function renderSettingsPage(input: {
     active: "/settings",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <section class="grid two">
         <article class="card">

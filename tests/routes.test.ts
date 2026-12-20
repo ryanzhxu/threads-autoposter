@@ -646,7 +646,7 @@ describe("the home worklist", () => {
 // Threads OAuth with publish scope. These assert the gate from the outside,
 // through the real router, rather than trusting admin-gate.test.ts alone.
 describe("the admin gate, through the router", () => {
-  for (const path of ["/", "/drafts", "/settings", "/schedules", "/engagement"]) {
+  for (const path of ["/", "/drafts", "/settings", "/scheduled", "/deployed-apps", "/engagement"]) {
     it(`refuses ${path} without a session`, async () => {
       const response = await newWorker().getAnonymous(path);
       expect(response.status).toBe(401);

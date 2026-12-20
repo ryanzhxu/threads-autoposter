@@ -54,8 +54,11 @@ export async function listDeployedApps(options: {
 }): Promise<DeployedApp[]> {
   const accountBase = `${BASE}/accounts/${options.accountId}`;
 
-  const workers = await fetchList<WorkerScript>(`${accountBase}/workers/scripts`, options.apiToken, options.fetchImpl);
-  const pages = await fetchList<PagesProject>(`${accountBase}/pages/projects`, options.apiToken, options.fetchImpl);
+  // per_page=100 is cheap insurance against silently missing apps once the
+  // account grows past one page; full pagination (looping through pages) is
+  // out of scope at the current account size (4 Pages projects).
+  const workers = await fetchList<WorkerScript>(`${accountBase}/workers/scripts?per_page=100`, options.apiToken, options.fetchImpl);
+  const pages = await fetchList<PagesProject>(`${accountBase}/pages/projects?per_page=100`, options.apiToken, options.fetchImpl);
 
   const workerApps: DeployedApp[] = workers.map((w) => ({
     id: `worker:${w.id}`,

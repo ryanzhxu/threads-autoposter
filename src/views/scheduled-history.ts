@@ -19,7 +19,7 @@ export function renderScheduledHistoryPage(input: {
       <h2>Scheduled</h2>
       <section class="grid two">
         <article class="card">
-          <h2>Create schedule</h2>
+          <h3>Create schedule</h3>
           <form method="post" action="/schedules">
             <label>Draft
               <select name="draftId" required>
@@ -47,13 +47,13 @@ export function renderScheduledHistoryPage(input: {
           </form>
         </article>
         <article class="card">
-          <h2>How scheduling works</h2>
+          <h3>How scheduling works</h3>
           <p class="muted">The worker checks due schedules on an interval, creates a queued publish job, then either simulates or live-publishes it depending on your settings and connection status.</p>
           <p class="muted">For one-time schedules, the entry is disabled after it fires. Recurring schedules automatically compute the next run.</p>
         </article>
       </section>
       <section class="card" style="margin-top: 18px;">
-        <h2>Saved schedules</h2>
+        <h3>Saved schedules</h3>
         ${input.schedules.length > 0
           ? `
         <form id="schedule-filter" onsubmit="return false">
@@ -101,7 +101,7 @@ export function renderScheduledHistoryPage(input: {
 
       <h2>History</h2>
       <section class="card">
-        <h2>Publish history</h2>
+        <h3>Publish history</h3>
         ${input.jobs.length === 0 ? "<p class='muted'>No jobs yet.</p>" : ""}
         <table>
           <thead><tr><th>Mode</th><th>Status</th><th>Created</th><th>Result</th></tr></thead>

@@ -8,6 +8,7 @@
   --accent-strong: #000000;
   --accent-soft: #f0f0f0;
   --success: #1c7a47;
+  --warn: #b06d00;
   --danger: #ed4956;
   --shadow: none;
   --radius: 16px;
@@ -31,6 +32,7 @@ a {
 
 .shell {
   flex: 1;
+  min-width: 0;
   padding: 40px 48px;
 }
 
@@ -124,8 +126,8 @@ a {
 }
 
 .pill.warn {
-  background: rgba(237, 73, 86, 0.16);
-  color: var(--danger);
+  background: rgba(176, 109, 0, 0.16);
+  color: var(--warn);
 }
 
 .pill.error {
@@ -223,6 +225,20 @@ td {
   .grid.two,
   .grid.three {
     grid-template-columns: 1fr;
+  }
+
+  body {
+    flex-direction: column;
+  }
+
+  .nav {
+    width: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .shell {
+    padding: 24px 16px;
   }
 }
 

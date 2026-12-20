@@ -9,7 +9,7 @@ It supports Gemini-assisted draft generation, D1-backed persistence, recurring s
 - Worker entrypoint: `worker/index.ts` exports `fetch`/`scheduled`/`queue` handlers, all delegating to `WorkerApp` in `worker/app.ts`.
 - Persistence: Cloudflare D1, reached through repository adapters (`worker/repositories.ts`, `worker/traffic/repository.ts`, `worker/links.ts`). Schema lives in ordered SQL files under `migrations/`.
 - Background processing: a Cron trigger (`triggers.crons` in `wrangler.jsonc`, currently every minute) drives `scheduled()`, which enqueues due publish jobs and polls traffic sources; a Queue consumer (`queue()`) processes publish jobs.
-- Rendering: server-side HTML generation in `src/views/render.ts` (drafts/schedules/history/settings) and `src/views/traffic.ts` (traffic/products/links), plus static assets in `src/public/` served through the `ASSETS` binding.
+- Rendering: server-side HTML generation in `src/views/render.ts` (dashboard/drafts/settings), `src/views/scheduled-history.ts` (scheduled/history), `src/views/deployed-apps.ts` (deployed apps list/detail), and `src/views/traffic.ts` (traffic/products/links), plus static assets in `src/public/` served through the `ASSETS` binding.
 - External integrations: Gemini API for draft generation, the Threads API for OAuth/profile/publishing, and the Cloudflare GraphQL Analytics API plus per-app `/_marketing/stats` endpoints for traffic ingest.
 
 ## 3. Key Components
