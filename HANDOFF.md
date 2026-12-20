@@ -171,7 +171,7 @@ Curl the nine routes and confirm every one is `200`:
 ```bash
 BASE=https://threads-autoposter.rxlab.workers.dev
 curl -s -o /dev/null -w "healthz %{http_code}\n" $BASE/healthz
-for page in / /traffic /products /links /drafts /schedules /history /settings; do
+for page in / /traffic /products /links /drafts /scheduled /deployed-apps /settings; do
   curl -s -o /dev/null -w "$page %{http_code}\n" "$BASE$page"
 done
 ```

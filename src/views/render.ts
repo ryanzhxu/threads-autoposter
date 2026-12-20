@@ -1,10 +1,9 @@
-import { formatDateTime, localDateString } from "../lib/time.js";
 import { splitThreadSegments } from "../lib/text.js";
 import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
 
 const DEFAULT_APP_NAME = "Flywheel";
 
-const MONTH_NAMES = [
+export const MONTH_NAMES = [
   "January",
   "February",
   "March",
@@ -43,7 +42,7 @@ export function safeHref(url: string): string {
   return "#";
 }
 
-function statusPill(status: string): string {
+export function statusPill(status: string): string {
   const tone =
     status === "published" || status === "ready"
       ? "success"
@@ -64,29 +63,45 @@ function generationPill(mode: Draft["generationMode"]): string {
 }
 
 function nav(active: string): string {
-  const items = [
-    ["/", "Overview"],
+  const primary = [
+    ["/", "Needs approval"],
+    ["/scheduled", "Scheduled & history"],
+    ["/deployed-apps", "Deployed apps"],
+    ["/traffic", "Traffic"]
+  ];
+  const secondary = [
     ["/compose", "Compose"],
-    ["/traffic", "Traffic"],
-    ["/products", "Products"],
-    ["/links", "Links"],
-    ["/drafts", "Drafts"],
-    ["/schedules", "Schedules"],
-    ["/history", "History"],
     ["/settings", "Settings"],
-    ["/engagement", "Engagement"]
+    ["/engagement", "Engagement"],
+    ["/links", "Links"]
   ];
 
   return `
     <nav class="nav">
-      ${items
+      ${primary
         .map(([href, label]) => `<a href="${href}" class="${active === href ? "active" : ""}">${label}</a>`)
         .join("")}
+      <div class="nav-secondary">
+        ${secondary
+          .map(([href, label]) =>
+            active === href
+              ? `<strong><a href="${href}">${label}</a></strong>`
+              : `<a href="${href}" class="muted">${label}</a>`
+          )
+          .join(" · ")}
+      </div>
     </nav>
   `;
 }
 
-export function renderPage(input: { title: string; body: string; active: string; flash?: string; appName?: string }): string {
+export function renderPage(input: {
+  title: string;
+  body: string;
+  active: string;
+  flash?: string;
+  appName?: string;
+  showBackLink?: boolean;
+}): string {
   const appName = input.appName ?? DEFAULT_APP_NAME;
   return `<!DOCTYPE html>
     <html lang="en">
@@ -97,13 +112,10 @@ export function renderPage(input: { title: string; body: string; active: string;
         <link rel="stylesheet" href="/static/styles/app.css" />
       </head>
       <body>
+        ${nav(input.active)}
         <main class="shell">
-          <section class="hero">
-            <h1>${escapeHtml(appName)}</h1>
-            <p>Watch traffic across the app portfolio, prepare promotion, and measure what worked.</p>
-          </section>
-          ${nav(input.active)}
           ${input.flash ? `<div class="flash">${escapeHtml(input.flash)}</div>` : ""}
+          ${input.showBackLink ? '<a href="/">‹ Back to Needs approval</a>' : ""}
           ${input.body}
         </main>
         <script src="/static/scripts/app.js"></script>
@@ -139,7 +151,7 @@ export function renderDashboardPage(input: {
   appName?: string;
 }): string {
   return renderPage({
-    title: "Overview",
+    title: "Needs approval",
     active: "/",
     appName: input.appName,
     body: `
@@ -148,17 +160,37 @@ export function renderDashboardPage(input: {
         <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>
         ${input.needsApproval.length === 0 ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
         ${input.needsApproval
-          .map((draft) => `
+          .map((draft) => {
+            const segments = splitThreadSegments(draft.body, "");
+            const topic = draft.hashtags.trim();
+            return `
             <div style="padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">
               <div>
-                <strong>${escapeHtml(draft.title)}</strong>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <div style="width:32px; height:32px; border-radius:50%; background:#ccc;"></div>
+                  <div>
+                    <strong>@yourbrand</strong>
+                    <p class="muted">Preview · not yet posted</p>
+                  </div>
+                </div>
                 ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
-                <p class="muted">${escapeHtml(draft.body.slice(0, 180))}${draft.body.length > 180 ? "…" : ""}</p>
+                <p style="white-space: pre-wrap;">${escapeHtml(draft.body)}</p>
+                ${segments.length > 1 ? `<p class="muted">Posts as a ${segments.length}-part thread</p>` : ""}
+                ${topic
+                  ? `<p class="muted">Posts to topic: ${escapeHtml(topic)}</p>`
+                  : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
               </div>
-              <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve">
-                <button class="button" type="submit">Approve</button>
-              </form>
-            </div>`)
+              <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
+                <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve">
+                  <button class="button" type="submit">Approve</button>
+                </form>
+                <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete">
+                  <button class="secondary" data-confirm="Reject and delete this draft?">Reject</button>
+                </form>
+                <a href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
+              </div>
+            </div>`;
+          })
           .join("")}
       </article>
 
@@ -215,13 +247,17 @@ export function renderDraftsPage(input: {
   appName?: string;
 }): string {
   const draft = input.selectedDraft;
-  const segmentPreview = draft ? splitThreadSegments(draft.body, draft.hashtags) : [];
+  // Matches the real publish segmentation (enqueueJob in worker/app.ts, and
+  // the Needs Approval card above) — the tag rides on topic_tag, not inline
+  // text, so it must never affect where a thread splits into segments.
+  const segmentPreview = draft ? splitThreadSegments(draft.body, "") : [];
 
   return renderPage({
     title: "Drafts",
     active: "/drafts",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <section class="grid two">
         <article class="card">
@@ -248,7 +284,7 @@ export function renderDraftsPage(input: {
             <label>Title<input name="title" value="${escapeHtml(draft?.title ?? "")}" /></label>
             <label>Prompt<textarea name="prompt">${escapeHtml(draft?.prompt ?? "")}</textarea></label>
             <label>Body<textarea name="body" required>${escapeHtml(draft?.body ?? "")}</textarea></label>
-            <label>Hashtags<input name="hashtags" value="${escapeHtml(draft?.hashtags ?? "")}" placeholder="#threads #ai" /></label>
+            <label>Topic tag<input name="hashtags" value="${escapeHtml(draft?.hashtags ?? "")}" placeholder="buildinpublic" /><span class="muted">Threads only uses one tag per post — no "#", 50 characters max.</span></label>
             <label>Source URL<input name="sourceUrl" value="${escapeHtml(draft?.sourceUrl ?? "")}" /></label>
             <label>Audience<input name="audience" value="${escapeHtml(draft?.audience ?? "")}" /></label>
             <label>Tone<input name="tone" value="${escapeHtml(draft?.tone ?? "")}" /></label>
@@ -303,140 +339,6 @@ export function renderDraftsPage(input: {
   });
 }
 
-export function renderSchedulesPage(input: {
-  drafts: Draft[];
-  schedules: ScheduleWithDraft[];
-  defaultTimeZone: string;
-  flash?: string;
-  appName?: string;
-}): string {
-  return renderPage({
-    title: "Schedules",
-    active: "/schedules",
-    appName: input.appName,
-    flash: input.flash,
-    body: `
-      <section class="grid two">
-        <article class="card">
-          <h2>Create schedule</h2>
-          <form method="post" action="/schedules">
-            <label>Draft
-              <select name="draftId" required>
-                <option value="">Choose a draft</option>
-                ${input.drafts.map((draft) => `<option value="${draft.id}">${escapeHtml(draft.title)}</option>`).join("")}
-              </select>
-            </label>
-            <label>Label<input name="label" placeholder="Weekday midday growth post" required /></label>
-            <label>Schedule type
-              <select name="scheduleType" required>
-                <option value="once">Once</option>
-                <option value="daily">Daily</option>
-                <option value="weekdays">Weekdays</option>
-                <option value="weekly">Weekly</option>
-              </select>
-            </label>
-            <label>Run at (for once)<input name="runAt" type="datetime-local" /></label>
-            <label>Time of day (for recurring)<input name="timeOfDay" type="time" value="09:00" /></label>
-            <label>Weekday numbers (for weekly)<input name="weekdays" value="1,3,5" placeholder="0=Sun, 1=Mon" /></label>
-            <label>Time zone<input name="timeZone" value="${escapeHtml(input.defaultTimeZone)}" required /></label>
-            <label><input type="checkbox" name="autoPublish" checked /> Auto-publish when due</label>
-            <div class="actions">
-              <button type="submit">Save schedule</button>
-            </div>
-          </form>
-        </article>
-        <article class="card">
-          <h2>How scheduling works</h2>
-          <p class="muted">The worker checks due schedules on an interval, creates a queued publish job, then either simulates or live-publishes it depending on your settings and connection status.</p>
-          <p class="muted">For one-time schedules, the entry is disabled after it fires. Recurring schedules automatically compute the next run.</p>
-        </article>
-      </section>
-      <section class="card" style="margin-top: 18px;">
-        <h2>Saved schedules</h2>
-        ${input.schedules.length > 0
-          ? `
-        <form id="schedule-filter" onsubmit="return false">
-          <label>Date<input type="date" name="date" /></label>
-          <label>Month
-            <select name="month">
-              <option value="">All months</option>
-              ${MONTH_NAMES.map((monthName, index) => {
-                const value = String(index + 1).padStart(2, "0");
-                return `<option value="${value}">${monthName}</option>`;
-              }).join("")}
-            </select>
-          </label>
-          <div class="actions">
-            <button type="button" id="schedule-filter-clear" class="secondary">Clear filter</button>
-          </div>
-        </form>
-        `
-          : ""}
-        ${input.schedules.length === 0 ? "<p class='muted'>No schedules saved yet.</p>" : ""}
-        <p class="muted" id="schedule-filter-empty" style="display: none;">No schedules match this filter.</p>
-        <table>
-          <thead><tr><th>Label</th><th>Draft</th><th>Next run</th><th>Status</th><th></th></tr></thead>
-          <tbody id="schedule-filter-rows">
-            ${input.schedules
-              .map(
-                (schedule) => `
-                  <tr data-next-run-date="${localDateString(schedule.nextRunAt, schedule.timeZone)}">
-                    <td>${escapeHtml(schedule.label)}<div class="muted">${escapeHtml(schedule.scheduleType)}</div></td>
-                    <td>${escapeHtml(schedule.draftTitle)}</td>
-                    <td>${escapeHtml(formatDateTime(schedule.nextRunAt, schedule.timeZone))}</td>
-                    <td>${statusPill(schedule.isActive ? "active" : "paused")}</td>
-                    <td>
-                      <form method="post" action="/schedules/${schedule.id}/delete">
-                        <button class="secondary" data-confirm="Delete this schedule?">Delete</button>
-                      </form>
-                    </td>
-                  </tr>
-                `
-              )
-              .join("")}
-          </tbody>
-        </table>
-      </section>
-    `
-  });
-}
-
-export function renderHistoryPage(input: { jobs: PublishJob[]; flash?: string; appName?: string }): string {
-  return renderPage({
-    title: "History",
-    active: "/history",
-    appName: input.appName,
-    flash: input.flash,
-    body: `
-      <section class="card">
-        <h2>Publish history</h2>
-        ${input.jobs.length === 0 ? "<p class='muted'>No jobs yet.</p>" : ""}
-        <table>
-          <thead><tr><th>Mode</th><th>Status</th><th>Created</th><th>Result</th></tr></thead>
-          <tbody>
-            ${input.jobs
-              .map(
-                (job) => `
-                  <tr>
-                    <td>${escapeHtml(job.mode)}</td>
-                    <td>${statusPill(job.status)}</td>
-                    <td class="mono">${escapeHtml(job.createdAt)}</td>
-                    <td>
-                      ${job.publishedUrl ? `<a href="${escapeHtml(job.publishedUrl)}" target="_blank" rel="noreferrer">Open post</a>` : ""}
-                      ${job.providerPostId ? `<div class="mono">${escapeHtml(job.providerPostId)}</div>` : ""}
-                      ${job.errorMessage ? `<div class="muted">${escapeHtml(job.errorMessage)}</div>` : ""}
-                    </td>
-                  </tr>
-                `
-              )
-              .join("")}
-          </tbody>
-        </table>
-      </section>
-    `
-  });
-}
-
 export function renderSettingsPage(input: {
   settings: AppSettings;
   connectionLabel: string;
@@ -450,6 +352,7 @@ export function renderSettingsPage(input: {
     active: "/settings",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <section class="grid two">
         <article class="card">

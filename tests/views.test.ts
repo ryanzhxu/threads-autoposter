@@ -1,5 +1,32 @@
 import { describe, expect, it } from "vitest";
 import { renderDashboardPage, renderPage } from "../src/views/render.js";
+import type { Draft } from "../src/types/domain.js";
+
+function draftFixture(overrides: Partial<Draft> = {}): Draft {
+  return {
+    id: "d1",
+    title: "T",
+    prompt: "",
+    status: "draft",
+    body: "hello",
+    hashtags: "mytopic",
+    sourceUrl: "",
+    audience: "",
+    tone: "",
+    notes: "",
+    generationMode: "manual",
+    generationDetail: "",
+    lastGeneratedAt: null,
+    productId: null,
+    linkId: null,
+    locale: "",
+    approvedAt: null,
+    approvedBy: "",
+    createdAt: "t",
+    updatedAt: "t",
+    ...overrides
+  };
+}
 
 const emptyDashboard = {
   drafts: [],
@@ -27,9 +54,24 @@ describe("app shell", () => {
     expect(html).not.toContain("Gemini edition");
   });
 
-  it("links to traffic, products, and links", () => {
-    const html = renderPage({ title: "Overview", body: "", active: "/" });
-    for (const href of ["/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings"]) {
+  it("primary sidebar has exactly the four cut-down items", () => {
+    const html = renderPage({ title: "T", body: "", active: "/" });
+    const primarySection = html.split('<div class="nav-secondary">')[0];
+    for (const href of ["/", "/scheduled", "/deployed-apps", "/traffic"]) {
+      expect(primarySection).toContain(`href="${href}"`);
+    }
+    expect(primarySection).not.toContain('href="/compose"');
+  });
+
+  it("secondary pages link out from a footer row and show a back link", () => {
+    const html = renderPage({ title: "Compose", body: "", active: "/compose", showBackLink: true });
+    expect(html).toContain('href="/compose"');
+    expect(html).toMatch(/back to needs approval/i);
+  });
+
+  it("secondary footer nav items remain real links when not the active page", () => {
+    const html = renderPage({ title: "T", body: "", active: "/" });
+    for (const href of ["/compose", "/settings", "/engagement", "/links"]) {
       expect(html).toContain(`href="${href}"`);
     }
   });
@@ -63,5 +105,38 @@ describe("overview traffic tiles", () => {
 
   it("stays quiet when every source is healthy", () => {
     expect(renderDashboardPage(emptyDashboard)).not.toMatch(/failing/);
+  });
+});
+
+describe("needs approval preview card", () => {
+  it("needs-approval card shows the full body, not a 180-char snippet", () => {
+    const longBody = "x".repeat(300);
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      needsApproval: [draftFixture({ body: longBody })]
+    });
+    expect(html).toContain(longBody);
+  });
+
+  it("shows a single topic label, not hashtag chips", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "mytopic" })] });
+    expect(html).toContain("Posts to topic: mytopic");
+  });
+
+  it("warns and does not show a topic label when hashtags is blank", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "" })] });
+    expect(html).toMatch(/topic tag/i);
+    expect(html).not.toContain("Posts to topic:");
+  });
+
+  it("shows an N-part thread note using real publish segmentation, not draft.hashtags", () => {
+    const longBody = Array.from({ length: 5 }, () => "x".repeat(200)).join("\n\n");
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ body: longBody, hashtags: "mytopic" })] });
+    expect(html).toMatch(/part thread/i);
+  });
+
+  it("has a Reject action that posts to the existing delete route", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).toContain('action="/drafts/d1/delete"');
   });
 });

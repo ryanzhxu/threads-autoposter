@@ -37,6 +37,7 @@ export function renderEngagementPage(input: {
     active: "/engagement",
     appName: input.appName,
     flash: input.flash,
+    showBackLink: true,
     body: `
       <p class="muted"><strong>Anthropic:</strong> ${input.hasAnthropicEnv ? "configured" : "missing"}</p>
       <p class="muted"><strong>Resend:</strong> ${input.hasResendEnv ? "configured" : "missing"}</p>

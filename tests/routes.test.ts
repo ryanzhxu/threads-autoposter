@@ -6,7 +6,7 @@ import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, TEST_ADMIN_KEY, type TestWorker } from "./helpers/worker.js";
 
-const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/schedules", "/history", "/settings", "/engagement", "/healthz"];
+const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/scheduled", "/settings", "/engagement", "/healthz"];
 
 // Every test builds its worker through this wrapper instead of calling
 // createTestWorker() directly, so its D1 handle (node:sqlite, in-memory) gets
@@ -281,7 +281,7 @@ describe("the approval gate", () => {
 
   it("allows publish-now once approved, then consumes the approval", async () => {
     const w = newWorker();
-    await w.postForm("/drafts/save", { body: "an approved post" });
+    await w.postForm("/drafts/save", { body: "an approved post", hashtags: "test" });
     const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'an approved post'").first<{ id: string }>())?.id as string;
 
     await w.postForm(`/drafts/${draftId}/approve`, {});
@@ -295,7 +295,7 @@ describe("the approval gate", () => {
 
   it("refuses a SECOND publish without fresh approval", async () => {
     const w = newWorker();
-    await w.postForm("/drafts/save", { body: "publish me twice" });
+    await w.postForm("/drafts/save", { body: "publish me twice", hashtags: "test" });
     const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'publish me twice'").first<{ id: string }>())?.id as string;
 
     await w.postForm(`/drafts/${draftId}/approve`, {});
@@ -311,7 +311,7 @@ describe("the approval gate", () => {
 
   it("rolls back the job row if consumeApproval fails, and never reaches the queue", async () => {
     const w = newWorker();
-    await w.postForm("/drafts/save", { body: "consume approval will fail" });
+    await w.postForm("/drafts/save", { body: "consume approval will fail", hashtags: "test" });
     const draftId = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'consume approval will fail'").first<{ id: string }>())?.id as string;
     await w.postForm(`/drafts/${draftId}/approve`, {});
 
@@ -420,6 +420,12 @@ describe("editing through the legacy draft editor preserves composer linkage", (
     expect(composed?.product_id).toBe("prod_quirky");
     expect(composed?.link_id).not.toBeNull();
     expect(composed?.locale).toBe("yue");
+
+    // /compose has no hashtags field, so the composed draft has no topic tag
+    // yet; give it one through the legacy editor before approving, matching
+    // what a real approvable draft now requires. Body is passed through
+    // unchanged so this doesn't disturb the composed-body snapshot above.
+    await w.postForm("/drafts/save", { id: draftId, body: composed?.body as string, hashtags: "test" });
 
     await w.postForm(`/drafts/${draftId}/approve`, {});
     const approved = await w.db.prepare("SELECT approved_at FROM drafts WHERE id = ?").bind(draftId).first<{ approved_at: string | null }>();
@@ -558,7 +564,7 @@ describe("the home worklist", () => {
     // genuinely-pending one by approved_at alone - it must be excluded by
     // its settled publish_jobs row instead, or it would reappear forever.
     const w = newWorker();
-    await w.postForm("/drafts/save", { body: "already posted for real" });
+    await w.postForm("/drafts/save", { body: "already posted for real", hashtags: "test" });
     const id = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'already posted for real'").first<{ id: string }>())?.id as string;
     await w.postForm(`/drafts/${id}/approve`, {});
     // A trigger requires approval to still be set at insert time (real jobs
@@ -573,7 +579,7 @@ describe("the home worklist", () => {
 
   it("does not list an approved draft as needing approval", async () => {
     const w = newWorker();
-    await w.postForm("/drafts/save", { body: "already approved text" });
+    await w.postForm("/drafts/save", { body: "already approved text", hashtags: "test" });
     const id = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'already approved text'").first<{ id: string }>())?.id as string;
     await w.postForm(`/drafts/${id}/approve`, {});
     const html = await (await w.get("/")).text();
@@ -589,16 +595,17 @@ describe("the home worklist", () => {
 
     // The count query above never touches the HTML, so on its own it cannot
     // catch a needsApproval filter that silently returns []. Assert the
-    // campaign drafts' titles are actually rendered, and that the number of
+    // campaign drafts' bodies are actually rendered (the card renders the
+    // full, untruncated body, not the title), and that the number of
     // approve forms on the page matches the number of unapproved drafts.
     const campaignDrafts = (
       await w.db
-        .prepare("SELECT title FROM drafts WHERE approved_at IS NULL AND generation_detail LIKE 'orbit-handoff%' LIMIT 3")
-        .all<{ title: string }>()
+        .prepare("SELECT body FROM drafts WHERE approved_at IS NULL AND generation_detail LIKE 'orbit-handoff%' LIMIT 3")
+        .all<{ body: string }>()
     ).results;
     expect(campaignDrafts.length).toBeGreaterThan(0);
     for (const draft of campaignDrafts) {
-      expect(html).toContain(draft.title);
+      expect(html).toContain(draft.body);
     }
 
     const approveFormCount = html.split('/approve"').length - 1;
@@ -639,7 +646,7 @@ describe("the home worklist", () => {
 // Threads OAuth with publish scope. These assert the gate from the outside,
 // through the real router, rather than trusting admin-gate.test.ts alone.
 describe("the admin gate, through the router", () => {
-  for (const path of ["/", "/drafts", "/settings", "/schedules", "/engagement"]) {
+  for (const path of ["/", "/drafts", "/settings", "/scheduled", "/deployed-apps", "/engagement"]) {
     it(`refuses ${path} without a session`, async () => {
       const response = await newWorker().getAnonymous(path);
       expect(response.status).toBe(401);
