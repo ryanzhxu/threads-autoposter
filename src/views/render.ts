@@ -148,17 +148,37 @@ export function renderDashboardPage(input: {
         <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>
         ${input.needsApproval.length === 0 ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
         ${input.needsApproval
-          .map((draft) => `
+          .map((draft) => {
+            const segments = splitThreadSegments(draft.body, "");
+            const topic = draft.hashtags.trim();
+            return `
             <div style="padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">
               <div>
-                <strong>${escapeHtml(draft.title)}</strong>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <div style="width:32px; height:32px; border-radius:50%; background:#ccc;"></div>
+                  <div>
+                    <strong>@yourbrand</strong>
+                    <p class="muted">Preview · not yet posted</p>
+                  </div>
+                </div>
                 ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
-                <p class="muted">${escapeHtml(draft.body.slice(0, 180))}${draft.body.length > 180 ? "…" : ""}</p>
+                <p>${escapeHtml(draft.body)}</p>
+                ${segments.length > 1 ? `<p class="muted">Posts as a ${segments.length}-part thread</p>` : ""}
+                ${topic
+                  ? `<p class="muted">Posts to topic: ${escapeHtml(topic)}</p>`
+                  : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
               </div>
-              <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve">
-                <button class="button" type="submit">Approve</button>
-              </form>
-            </div>`)
+              <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
+                <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve">
+                  <button class="button" type="submit">Approve</button>
+                </form>
+                <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete">
+                  <button class="secondary" data-confirm="Reject and delete this draft?">Reject</button>
+                </form>
+                <a href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
+              </div>
+            </div>`;
+          })
           .join("")}
       </article>
 

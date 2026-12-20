@@ -1,5 +1,32 @@
 import { describe, expect, it } from "vitest";
 import { renderDashboardPage, renderPage } from "../src/views/render.js";
+import type { Draft } from "../src/types/domain.js";
+
+function draftFixture(overrides: Partial<Draft> = {}): Draft {
+  return {
+    id: "d1",
+    title: "T",
+    prompt: "",
+    status: "draft",
+    body: "hello",
+    hashtags: "mytopic",
+    sourceUrl: "",
+    audience: "",
+    tone: "",
+    notes: "",
+    generationMode: "manual",
+    generationDetail: "",
+    lastGeneratedAt: null,
+    productId: null,
+    linkId: null,
+    locale: "",
+    approvedAt: null,
+    approvedBy: "",
+    createdAt: "t",
+    updatedAt: "t",
+    ...overrides
+  };
+}
 
 const emptyDashboard = {
   drafts: [],
@@ -63,5 +90,38 @@ describe("overview traffic tiles", () => {
 
   it("stays quiet when every source is healthy", () => {
     expect(renderDashboardPage(emptyDashboard)).not.toMatch(/failing/);
+  });
+});
+
+describe("needs approval preview card", () => {
+  it("needs-approval card shows the full body, not a 180-char snippet", () => {
+    const longBody = "x".repeat(300);
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      needsApproval: [draftFixture({ body: longBody })]
+    });
+    expect(html).toContain(longBody);
+  });
+
+  it("shows a single topic label, not hashtag chips", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "mytopic" })] });
+    expect(html).toContain("Posts to topic: mytopic");
+  });
+
+  it("warns and does not show a topic label when hashtags is blank", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "" })] });
+    expect(html).toMatch(/topic tag/i);
+    expect(html).not.toContain("Posts to topic:");
+  });
+
+  it("shows an N-part thread note using real publish segmentation, not draft.hashtags", () => {
+    const longBody = Array.from({ length: 5 }, () => "x".repeat(200)).join("\n\n");
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ body: longBody, hashtags: "mytopic" })] });
+    expect(html).toMatch(/part thread/i);
+  });
+
+  it("has a Reject action that posts to the existing delete route", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).toContain('action="/drafts/d1/delete"');
   });
 });

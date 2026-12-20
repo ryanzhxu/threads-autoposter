@@ -863,6 +863,7 @@ export class WorkerApp {
     if (request.method === "POST" && approveDraft) {
       const draft = await drafts.getDraft(approveDraft[1]);
       if (!draft || !draft.body.trim()) return redirect("/?flash=Cannot%20approve%20an%20empty%20draft.");
+      if (!draft.hashtags.trim()) return redirect("/?flash=Add%20a%20topic%20tag%20before%20approving.");
       await drafts.approveDraft(draft.id, "operator");
       await this.env.DB.prepare("DELETE FROM blocked_publishes WHERE draft_id = ?").bind(draft.id).run();
       return redirect("/?flash=Approved.%20It%20can%20publish%20once.");

@@ -170,4 +170,14 @@ describe("scheduled publishing respects approval", () => {
     const html = await (await w.get("/")).text();
     expect(html).toMatch(/blocked/i);
   });
+
+  it("blocks approval when the draft has no topic tag", async () => {
+    const w = createTestWorker();
+    w.db.exec(`INSERT INTO drafts (id, title, body, hashtags, created_at, updated_at) VALUES ('d1','T','hello','','t','t')`);
+    const response = await w.postForm("/drafts/d1/approve", {});
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toMatch(/flash=.*topic/i);
+    const row = await w.db.prepare("SELECT approved_at FROM drafts WHERE id='d1'").first<{ approved_at: string | null }>();
+    expect(row?.approved_at).toBeNull();
+  });
 });
