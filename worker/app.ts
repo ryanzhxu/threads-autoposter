@@ -718,7 +718,11 @@ export class WorkerApp {
       }
 
       const products = apps.map((app) => ({
-        product: { name: app.name, url: app.url ?? "" },
+        // Every Worker-type DeployedApp has url: null (hardcoded in listDeployedApps),
+        // so this is the common case, not an edge case. "—" matches the convention
+        // deployed-apps.ts already uses for the same null-url case, instead of an
+        // empty href="#" anchor with no visible link text.
+        product: { name: app.name, url: app.url ?? "—" },
         series: {},
         sources: []
       }));

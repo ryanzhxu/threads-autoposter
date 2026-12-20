@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderLinksPage, renderProductsPage, renderTrafficPage, sparkline } from "../src/views/traffic.js";
 import type { Product, TrafficSource } from "../worker/traffic/repository.js";
 
@@ -63,6 +63,31 @@ describe("GET /traffic", () => {
     w.db.exec(`INSERT INTO products (id, slug, name, url, status, created_at, updated_at) VALUES ('p1','manualapp','Manual App Not From Cloudflare','https://example.com','active','t','t')`);
     const html = await (await w.get("/traffic")).text();
     expect(html).not.toContain("Manual App Not From Cloudflare");
+  });
+
+  it("renders a null-url deployed app (e.g. a Worker) as \"—\" rather than a dangling empty link", async () => {
+    const { createTestWorker } = await import("./helpers/worker.js");
+    // Every Worker-kind DeployedApp has url: null (worker/deployed-apps/cloudflare.ts
+    // hardcodes it), so this is the common case on /traffic, not an edge case.
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const requestUrl = String(input);
+      if (requestUrl.includes("/workers/scripts")) {
+        return new Response(JSON.stringify({ success: true, result: [{ id: "my-worker", modified_on: "2026-12-01T00:00:00Z" }] }));
+      }
+      if (requestUrl.includes("/pages/projects")) {
+        return new Response(JSON.stringify({ success: true, result: [] }));
+      }
+      throw new Error(`unexpected fetch: ${requestUrl}`);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const w = createTestWorker({ CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct1" });
+      const html = await (await w.get("/traffic")).text();
+      expect(html).toContain("my-worker");
+      expect(html).toContain('href="#">—</a>');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
