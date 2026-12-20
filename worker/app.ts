@@ -4,6 +4,7 @@ import { renderDashboardPage, renderDraftsPage, renderPage, renderSettingsPage }
 import { renderScheduledHistoryPage } from "../src/views/scheduled-history.js";
 import { renderEngagementPage } from "../src/views/engagement.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
+import { renderDeployedAppsPage, renderDeployedAppDetailPage } from "../src/views/deployed-apps.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
 import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
 import { WorkerThreadsClient } from "./threads.js";
@@ -15,6 +16,7 @@ import { D1EngagementRepository } from "./engagement/repository.js";
 import { AnthropicEngagementClient } from "./engagement/anthropic.js";
 import { ResendClient } from "./engagement/resend.js";
 import { runDailyEngagement } from "./engagement/run.js";
+import { listDeployedApps } from "./deployed-apps/cloudflare.js";
 import type { Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
@@ -771,6 +773,26 @@ export class WorkerApp {
         return redirect(`/products?flash=${encodeURIComponent(friendly)}`);
       }
       return redirect("/products?flash=Product%20added.");
+    }
+
+    if (request.method === "GET" && path === "/deployed-apps") {
+      if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) {
+        return html(renderDeployedAppsPage({ appName, apps: [], loadError: "Cloudflare is not configured (CF_API_TOKEN/CF_ACCOUNT_ID missing)." }));
+      }
+      try {
+        const apps = await listDeployedApps({ accountId: this.env.CF_ACCOUNT_ID, apiToken: this.env.CF_API_TOKEN });
+        return html(renderDeployedAppsPage({ appName, apps, flash: url.searchParams.get("flash") ?? undefined }));
+      } catch (error) {
+        return html(renderDeployedAppsPage({ appName, apps: [], loadError: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+    const deployedAppDetail = path.match(/^\/deployed-apps\/([^/]+)$/);
+    if (request.method === "GET" && deployedAppDetail) {
+      if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) return new Response("Not found", { status: 404 });
+      const apps = await listDeployedApps({ accountId: this.env.CF_ACCOUNT_ID, apiToken: this.env.CF_API_TOKEN }).catch(() => []);
+      const app = apps.find((a) => a.id === decodeURIComponent(deployedAppDetail[1]));
+      if (!app) return new Response("Not found", { status: 404 });
+      return html(renderDeployedAppDetailPage({ appName, app }));
     }
 
     if (request.method === "GET" && path === "/links") {
