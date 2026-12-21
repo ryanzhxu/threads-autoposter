@@ -2,7 +2,7 @@ import { splitThreadSegments } from "../lib/text.js";
 import { relativeTimeLabel } from "../lib/time.js";
 import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
 
-const DEFAULT_APP_NAME = "flyWheel";
+const DEFAULT_APP_NAME = "Flywheel";
 
 export const MONTH_NAMES = [
   "January",
