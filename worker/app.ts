@@ -4,11 +4,11 @@ import { renderDashboardPage, renderDraftsPage, renderPage, renderSettingsPage }
 import { renderScheduledHistoryPage } from "../src/views/scheduled-history.js";
 import { renderEngagementPage } from "../src/views/engagement.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
-import { renderDeployedAppsPage, renderDeployedAppDetailPage } from "../src/views/deployed-apps.js";
+import { renderDeployedAppsPage, renderDeployedAppDetailPage, type DeployedAppsProjectGroup } from "../src/views/deployed-apps.js";
 import type { AppSettings, Draft, Schedule } from "../src/types/domain.js";
 import { D1DraftRepository, D1PublishJobRepository, D1ScheduleRepository, D1SettingsRepository } from "./repositories.js";
 import { WorkerThreadsClient } from "./threads.js";
-import { TrafficRepository } from "./traffic/repository.js";
+import { TrafficRepository, type Product } from "./traffic/repository.js";
 import { pollAllTrafficSources } from "./traffic/poll.js";
 import { LinkRepository, handleShortLinkRedirect } from "./links.js";
 import { checkAdmin, isPublicPath } from "./admin-gate.js";
@@ -88,6 +88,35 @@ function hostnameOf(rawUrl: string): string | null {
   } catch {
     return null;
   }
+}
+
+// Groups DeployedApps by the product (project) they belong to, joined the
+// same way /traffic already does: by hostname, not by Cloudflare resource
+// kind. A project can own more than one resource (e.g. a Pages frontend and
+// a Worker API, or just one combined Worker) - the point of grouping by
+// project instead of kind is that a single Worker is not reliably "the
+// backend"; it might serve a frontend too. An app with no matching product
+// is surfaced separately rather than guessed into a group.
+function groupDeployedAppsByProject(apps: DeployedApp[], products: Product[]): { groups: DeployedAppsProjectGroup[]; ungrouped: DeployedApp[] } {
+  const groupByProductId = new Map<string, DeployedAppsProjectGroup>();
+  const ungrouped: DeployedApp[] = [];
+
+  for (const app of apps) {
+    const appHost = app.url ? hostnameOf(app.url) : null;
+    const matched = appHost ? products.find((p) => hostnameOf(p.url) === appHost) : undefined;
+    if (!matched) {
+      ungrouped.push(app);
+      continue;
+    }
+    const existing = groupByProductId.get(matched.id);
+    if (existing) {
+      existing.apps.push(app);
+    } else {
+      groupByProductId.set(matched.id, { product: { id: matched.id, name: matched.name, url: matched.url }, apps: [app] });
+    }
+  }
+
+  return { groups: [...groupByProductId.values()], ungrouped };
 }
 
 function renderFlash(path: string, message: string): string {
@@ -826,13 +855,15 @@ export class WorkerApp {
 
     if (request.method === "GET" && path === "/deployed-apps") {
       if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) {
-        return html(renderDeployedAppsPage({ appName, apps: [], loadError: "Cloudflare is not configured (CF_API_TOKEN/CF_ACCOUNT_ID missing).", defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
+        return html(renderDeployedAppsPage({ appName, groups: [], ungrouped: [], loadError: "Cloudflare is not configured (CF_API_TOKEN/CF_ACCOUNT_ID missing).", defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
       }
       try {
         const apps = await listDeployedApps({ accountId: this.env.CF_ACCOUNT_ID, apiToken: this.env.CF_API_TOKEN });
-        return html(renderDeployedAppsPage({ appName, apps, flash: url.searchParams.get("flash") ?? undefined, defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
+        const products = await new TrafficRepository(this.env.DB).listProducts();
+        const { groups, ungrouped } = groupDeployedAppsByProject(apps, products);
+        return html(renderDeployedAppsPage({ appName, groups, ungrouped, flash: url.searchParams.get("flash") ?? undefined, defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
       } catch (error) {
-        return html(renderDeployedAppsPage({ appName, apps: [], loadError: error instanceof Error ? error.message : String(error), defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
+        return html(renderDeployedAppsPage({ appName, groups: [], ungrouped: [], loadError: error instanceof Error ? error.message : String(error), defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
       }
     }
     const deployedAppDetail = path.match(/^\/deployed-apps\/([^/]+)$/);

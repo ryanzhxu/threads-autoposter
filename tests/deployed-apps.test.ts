@@ -91,59 +91,82 @@ describe("listDeployedApps", () => {
 
 describe("Deployed Apps views", () => {
   it("shows a load-error state distinctly from an empty list", () => {
-    const errorHtml = renderDeployedAppsPage({ apps: [], loadError: "Cloudflare request failed: bad token", defaultTimeZone: "UTC" });
+    const errorHtml = renderDeployedAppsPage({ groups: [], ungrouped: [], loadError: "Cloudflare request failed: bad token", defaultTimeZone: "UTC" });
     expect(errorHtml).toMatch(/couldn.t load|failed/i);
-    const emptyHtml = renderDeployedAppsPage({ apps: [], defaultTimeZone: "UTC" });
+    const emptyHtml = renderDeployedAppsPage({ groups: [], ungrouped: [], defaultTimeZone: "UTC" });
     expect(emptyHtml).not.toMatch(/couldn.t load|failed/i);
   });
 
-  it("lists each app with its status, grouped under its category", () => {
-    const html = renderDeployedAppsPage({ apps: [{ id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }], defaultTimeZone: "UTC" });
-    expect(html).toContain("my-worker");
-    expect(html).toMatch(/<h3[^>]*>Backend &amp; APIs<\/h3>/);
-    expect(html).toContain('<span class="pill success">live</span>');
-  });
-
-  it("separates user-facing apps (Pages) from backend/API servers (Workers) into their own sections", () => {
+  it("renders a project card per group: name, worst status, a Visit button to the product's own url, and a row per resource", () => {
     const html = renderDeployedAppsPage({
-      apps: [
-        { id: "pages:playorbit", name: "playorbit", kind: "pages", url: "https://quirky.gg", status: "live", lastDeployAt: null },
-        { id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }
-      ],
+      groups: [{
+        product: { id: "prod_courtly", name: "Courtly", url: "https://courtly.ryanxu.dev" },
+        apps: [
+          { id: "pages:courtlyapp", name: "courtlyapp", kind: "pages", url: "https://courtly.ryanxu.dev", status: "live", lastDeployAt: null },
+          { id: "worker:courtly-api", name: "courtly-api", kind: "worker", url: null, status: "live", lastDeployAt: null }
+        ]
+      }],
+      ungrouped: [],
       defaultTimeZone: "UTC"
     });
-    const userFacingSection = html.slice(html.indexOf("User-facing apps"), html.indexOf("Backend &amp; APIs"));
-    expect(userFacingSection).toContain("playorbit");
-    expect(userFacingSection).not.toContain("my-worker");
-    const backendSection = html.slice(html.indexOf("Backend &amp; APIs"));
-    expect(backendSection).toContain("my-worker");
-    expect(backendSection).not.toContain("playorbit");
+    expect(html).toContain("<strong>Courtly</strong>");
+    expect(html).toContain('<a class="button" href="https://courtly.ryanxu.dev/" target="_blank" rel="noreferrer">Visit Courtly ↗</a>');
+    expect(html).toContain("Pages · courtlyapp");
+    expect(html).toContain("Worker · courtly-api");
   });
 
-  it("a user-facing app's primary action visits its live site; a backend app's opens its API root url", () => {
+  it("does not label a Worker's resource row as an API - it's an unverified assumption, not a fact", () => {
     const html = renderDeployedAppsPage({
-      apps: [
-        { id: "pages:playorbit", name: "playorbit", kind: "pages", url: "https://quirky.gg", status: "live", lastDeployAt: null },
-        { id: "worker:my-api", name: "my-api", kind: "worker", url: "https://my-api.example.workers.dev", status: "live", lastDeployAt: null }
-      ],
+      groups: [{
+        product: { id: "prod_courtly", name: "Courtly", url: "https://courtly.ryanxu.dev" },
+        apps: [{ id: "worker:courtly-api", name: "courtly-api", kind: "worker", url: null, status: "live", lastDeployAt: null }]
+      }],
+      ungrouped: [],
       defaultTimeZone: "UTC"
     });
-    expect(html).toContain('<a class="button" href="https://quirky.gg/" target="_blank" rel="noreferrer">Visit site ↗</a>');
-    expect(html).toContain('<a class="button" href="https://my-api.example.workers.dev/" target="_blank" rel="noreferrer">Open API ↗</a>');
+    expect(html).not.toMatch(/\bAPI\b/);
+    expect(html).toContain("Worker · courtly-api");
   });
 
-  it("shows \"No public URL found\" instead of a dead link when a worker has no resolvable url", () => {
+  it("shows the worst status among a project's resources, not just the first one", () => {
     const html = renderDeployedAppsPage({
-      apps: [{ id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }],
+      groups: [{
+        product: { id: "prod_courtly", name: "Courtly", url: "https://courtly.ryanxu.dev" },
+        apps: [
+          { id: "pages:courtlyapp", name: "courtlyapp", kind: "pages", url: "https://courtly.ryanxu.dev", status: "live", lastDeployAt: null },
+          { id: "worker:courtly-api", name: "courtly-api", kind: "worker", url: null, status: "failed", lastDeployAt: null }
+        ]
+      }],
+      ungrouped: [],
       defaultTimeZone: "UTC"
     });
-    expect(html).toContain("No public URL found");
+    expect(html).toContain('<span class="pill error">failed</span>');
+    expect(html).not.toContain('<span class="pill success">live</span>');
   });
 
-  it("formats last deploy in the app's configured local time zone, not UTC", () => {
-    const app = { id: "pages:playorbit", name: "playorbit", kind: "pages" as const, url: "https://quirky.gg", status: "live" as const, lastDeployAt: "2025-12-18T20:00:00Z" };
-    const utcHtml = renderDeployedAppsPage({ apps: [app], defaultTimeZone: "UTC" });
-    const localHtml = renderDeployedAppsPage({ apps: [app], defaultTimeZone: "America/Vancouver" });
+  it("surfaces an app with no matching product separately, with a path to register it rather than a guessed group", () => {
+    const html = renderDeployedAppsPage({
+      groups: [{
+        product: { id: "prod_courtly", name: "Courtly", url: "https://courtly.ryanxu.dev" },
+        apps: [{ id: "pages:courtlyapp", name: "courtlyapp", kind: "pages", url: "https://courtly.ryanxu.dev", status: "live", lastDeployAt: null }]
+      }],
+      ungrouped: [{ id: "worker:threads-autoposter", name: "threads-autoposter", kind: "worker", url: null, status: "live", lastDeployAt: null }],
+      defaultTimeZone: "UTC"
+    });
+    const ungroupedSection = html.slice(html.indexOf("Not yet linked to a project"));
+    expect(ungroupedSection).toContain("threads-autoposter");
+    expect(ungroupedSection).toContain("No product registered for this hostname yet");
+    expect(ungroupedSection).toContain('<a class="button secondary" href="/products">Register as a project</a>');
+    expect(html.slice(0, html.indexOf("Not yet linked to a project"))).not.toContain("threads-autoposter");
+  });
+
+  it("formats each resource row's deploy time in the app's configured local time zone, not UTC", () => {
+    const group = {
+      product: { id: "prod_courtly", name: "Courtly", url: "https://courtly.ryanxu.dev" },
+      apps: [{ id: "pages:courtlyapp", name: "courtlyapp", kind: "pages" as const, url: "https://courtly.ryanxu.dev", status: "live" as const, lastDeployAt: "2025-12-18T20:00:00Z" }]
+    };
+    const utcHtml = renderDeployedAppsPage({ groups: [group], ungrouped: [], defaultTimeZone: "UTC" });
+    const localHtml = renderDeployedAppsPage({ groups: [group], ungrouped: [], defaultTimeZone: "America/Vancouver" });
     expect(utcHtml).toContain("2025-12-18 20:00");
     expect(localHtml).toContain("2025-12-18 12:00");
     expect(localHtml).not.toContain("2025-12-18 20:00");
@@ -190,5 +213,39 @@ describe("Deployed Apps routes", () => {
     const { createTestWorker } = await import("./helpers/worker.js");
     const w = createTestWorker({ CF_API_TOKEN: undefined, CF_ACCOUNT_ID: undefined });
     expect((await w.get("/deployed-apps/worker:nope")).status).toBe(404);
+  });
+
+  // courtly.ryanxu.dev is the real pairing named in migration 0011
+  // (prod_courtly). A Pages project whose domain matches a registered
+  // product's hostname groups under that project by hostname, same as
+  // /traffic already does - not by Cloudflare resource kind.
+  it("groups a deployed app under its matching registered product, and leaves an unmatched one ungrouped", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const requestUrl = String(input);
+      if (requestUrl.includes("/workers/scripts")) {
+        return new Response(JSON.stringify({ success: true, result: [{ id: "threads-autoposter", modified_on: "2026-12-01T00:00:00Z" }] }));
+      }
+      if (requestUrl.includes("/pages/projects")) {
+        return new Response(JSON.stringify({
+          success: true,
+          result: [{ name: "courtlyapp", domains: ["courtlyapp.pages.dev", "courtly.ryanxu.dev"], latest_deployment: { latest_stage: { status: "success" }, modified_on: "2026-12-02T00:00:00Z" } }]
+        }));
+      }
+      if (requestUrl.includes("/workers/domains")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (requestUrl.includes("/workers/subdomain")) return new Response(JSON.stringify({ success: true, result: {} }));
+      throw new Error(`unexpected fetch: ${requestUrl}`);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const { createTestWorker } = await import("./helpers/worker.js");
+      const w = createTestWorker({ CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct1" });
+      const html = await (await w.get("/deployed-apps")).text();
+      expect(html).toContain("<strong>Courtly</strong>");
+      expect(html).toContain("Pages · courtlyapp");
+      const ungroupedSection = html.slice(html.indexOf("Not yet linked to a project"));
+      expect(ungroupedSection).toContain("threads-autoposter");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
