@@ -643,6 +643,47 @@ describe("the home worklist", () => {
     expect(order.every((i) => i >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
+
+  it("groups drafts into an expanded, collapsible section per project", async () => {
+    const w = newWorker();
+    w.db.exec("UPDATE drafts SET approved_at = '2026-09-02T00:00:00.000Z'");
+    await w.postForm("/products", { slug: "proj1", name: "Project One", url: "https://example.com" });
+    const product = await new TrafficRepository(w.db).getProductBySlug("proj1");
+    w.db.exec(`INSERT INTO drafts (id, title, body, hashtags, product_id, created_at, updated_at)
+               VALUES ('d1', 'T1', 'first draft', 'topic', '${product?.id}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                      ('d2', 'T2', 'second draft', 'topic', '${product?.id}', '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')`);
+    const html = await (await w.get("/")).text();
+    expect(html).toContain("<details open");
+    expect(html).toMatch(/<summary[^>]*>Project One <span class="muted">\(2\)<\/span><\/summary>/);
+  });
+
+  it("orders project groups by urgency, oldest-waiting project first", async () => {
+    const w = newWorker();
+    w.db.exec("UPDATE drafts SET approved_at = '2026-09-02T00:00:00.000Z'");
+    await w.postForm("/products", { slug: "urgent", name: "Urgent Project", url: "https://example.com/urgent" });
+    await w.postForm("/products", { slug: "fresh", name: "Fresh Project", url: "https://example.com/fresh" });
+    const urgent = await new TrafficRepository(w.db).getProductBySlug("urgent");
+    const fresh = await new TrafficRepository(w.db).getProductBySlug("fresh");
+    w.db.exec(`INSERT INTO drafts (id, title, body, hashtags, product_id, created_at, updated_at)
+               VALUES ('d1', 'T1', 'urgent draft', 'topic', '${urgent?.id}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                      ('d2', 'T2', 'fresh draft', 'topic', '${fresh?.id}', '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z')`);
+    const html = await (await w.get("/")).text();
+    expect(html.indexOf("Urgent Project")).toBeGreaterThan(-1);
+    expect(html.indexOf("Urgent Project")).toBeLessThan(html.indexOf("Fresh Project"));
+  });
+
+  it("puts drafts with no project in an Unassigned section after the project groups", async () => {
+    const w = newWorker();
+    w.db.exec("UPDATE drafts SET approved_at = '2026-09-02T00:00:00.000Z'");
+    await w.postForm("/products", { slug: "proj1", name: "Project One", url: "https://example.com" });
+    const product = await new TrafficRepository(w.db).getProductBySlug("proj1");
+    w.db.exec(`INSERT INTO drafts (id, title, body, hashtags, product_id, created_at, updated_at)
+               VALUES ('d1', 'T1', 'assigned draft', 'topic', '${product?.id}', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+                      ('d2', 'T2', 'orphan draft', 'topic', NULL, '2026-01-02T00:00:00Z', '2026-01-02T00:00:00Z')`);
+    const html = await (await w.get("/")).text();
+    expect(html).toMatch(/<summary[^>]*>Unassigned <span class="muted">\(1\)<\/span><\/summary>/);
+    expect(html.indexOf("Project One")).toBeLessThan(html.indexOf("Unassigned"));
+  });
 });
 
 

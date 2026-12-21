@@ -2,7 +2,7 @@ import { splitThreadSegments } from "../lib/text.js";
 import { relativeTimeLabel } from "../lib/time.js";
 import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
 
-const DEFAULT_APP_NAME = "Flywheel";
+const DEFAULT_APP_NAME = "flyWheel";
 
 export const MONTH_NAMES = [
   "January",
@@ -171,6 +171,58 @@ function statValue(value: number | null): string {
   return value === null ? "No data" : value.toLocaleString("en-US");
 }
 
+export interface NeedsApprovalProjectGroup {
+  product: { id: string; name: string };
+  drafts: Draft[];
+}
+
+function draftCard(draft: Draft, accountHandle: string | null | undefined, blockedDraftIds: string[]): string {
+  const segments = splitThreadSegments(draft.body, "");
+  const topic = draft.hashtags.trim();
+  return `
+    <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; min-width:0;">
+          <div style="width:40px; height:40px; border-radius:50%; background:#d9d9d9; flex-shrink:0;"></div>
+          <strong>${escapeHtml(accountHandle ? "@" + accountHandle : "@yourbrand")}</strong>
+          ${topic
+            ? `<span style="color:#999999;" aria-hidden="true">›</span><span style="color:#0095f6; font-weight:600;">${escapeHtml(topic)}</span>`
+            : ""}
+        </div>
+        <span style="color:#8e8e8e; font-size:18px; flex-shrink:0;" aria-hidden="true">⋯</span>
+      </div>
+      ${blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
+      <p style="white-space: pre-wrap; margin:0;">${linkifyBody(draft.body)}</p>
+      ${segments.length > 1 ? `<p class="muted" style="margin:0;">Posts as a ${segments.length}-part thread</p>` : ""}
+      ${topic ? "" : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
+      <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
+      <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+        <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve" style="margin:0;">
+          <button class="button" type="submit">Approve</button>
+        </form>
+        <a class="button secondary" href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
+        <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete" style="margin:0;">
+          <button class="danger" type="submit" data-confirm="Reject and delete this draft?">Reject</button>
+        </form>
+      </div>
+    </article>`;
+}
+
+function needsApprovalSection(
+  heading: string,
+  drafts: Draft[],
+  accountHandle: string | null | undefined,
+  blockedDraftIds: string[]
+): string {
+  return `
+    <details open style="margin-bottom:18px;">
+      <summary style="cursor:pointer; font-weight:600; padding:6px 0;">${escapeHtml(heading)} <span class="muted">(${drafts.length})</span></summary>
+      <div style="margin-top:12px;">
+        ${drafts.map((draft) => draftCard(draft, accountHandle, blockedDraftIds)).join("")}
+      </div>
+    </details>`;
+}
+
 export function renderDashboardPage(input: {
   drafts: Draft[];
   schedules: ScheduleWithDraft[];
@@ -178,7 +230,8 @@ export function renderDashboardPage(input: {
   dryRunMode: boolean;
   isConnected: boolean;
   traffic: TrafficSummary;
-  needsApproval: Draft[];
+  needsApprovalGroups: NeedsApprovalProjectGroup[];
+  needsApprovalUnassigned: Draft[];
   blockedDraftIds: string[];
   upcoming: ScheduleWithDraft[];
   recent: Array<{ job: PublishJob; clicks: number | null }>;
@@ -186,6 +239,7 @@ export function renderDashboardPage(input: {
   accountHandle?: string | null;
   defaultTimeZone: string;
 }): string {
+  const isEmpty = input.needsApprovalGroups.length === 0 && input.needsApprovalUnassigned.length === 0;
   return renderPage({
     title: "Needs approval",
     active: "/",
@@ -193,40 +247,13 @@ export function renderDashboardPage(input: {
     body: `
       <h2>Needs approval</h2>
       <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>
-      ${input.needsApproval.length === 0 ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
-      ${input.needsApproval
-        .map((draft) => {
-          const segments = splitThreadSegments(draft.body, "");
-          const topic = draft.hashtags.trim();
-          return `
-          <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-              <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; min-width:0;">
-                <div style="width:40px; height:40px; border-radius:50%; background:#d9d9d9; flex-shrink:0;"></div>
-                <strong>${escapeHtml(input.accountHandle ? "@" + input.accountHandle : "@yourbrand")}</strong>
-                ${topic
-                  ? `<span style="color:#999999;" aria-hidden="true">›</span><span style="color:#0095f6; font-weight:600;">${escapeHtml(topic)}</span>`
-                  : ""}
-              </div>
-              <span style="color:#8e8e8e; font-size:18px; flex-shrink:0;" aria-hidden="true">⋯</span>
-            </div>
-            ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
-            <p style="white-space: pre-wrap; margin:0;">${linkifyBody(draft.body)}</p>
-            ${segments.length > 1 ? `<p class="muted" style="margin:0;">Posts as a ${segments.length}-part thread</p>` : ""}
-            ${topic ? "" : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
-            <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
-            <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
-              <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve" style="margin:0;">
-                <button class="button" type="submit">Approve</button>
-              </form>
-              <a class="button secondary" href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
-              <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete" style="margin:0;">
-                <button class="danger" type="submit" data-confirm="Reject and delete this draft?">Reject</button>
-              </form>
-            </div>
-          </article>`;
-        })
+      ${isEmpty ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
+      ${input.needsApprovalGroups
+        .map((group) => needsApprovalSection(group.product.name, group.drafts, input.accountHandle, input.blockedDraftIds))
         .join("")}
+      ${input.needsApprovalUnassigned.length === 0
+        ? ""
+        : needsApprovalSection("Unassigned", input.needsApprovalUnassigned, input.accountHandle, input.blockedDraftIds)}
 
       <section class="grid two" style="margin-top:18px;">
         <article class="card">
@@ -364,7 +391,7 @@ export function renderDraftsPage(input: {
               (segment, index) => `
                 <div style="padding: 12px 0; border-bottom: 1px solid rgba(57,45,31,0.12);">
                   <p class="pill">${index + 1}/${segmentPreview.length}</p>
-                  <p>${escapeHtml(segment)}</p>
+                  <p style="white-space: pre-wrap;">${escapeHtml(segment)}</p>
                   <p class="muted mono">${segment.length} chars</p>
                 </div>
               `

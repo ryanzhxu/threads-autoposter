@@ -1,6 +1,6 @@
 import { normalizeHashtags, slugTitleFromBody, splitThreadSegments } from "../src/lib/text.js";
 import { renderComposePage } from "../src/views/compose.js";
-import { renderDashboardPage, renderDraftsPage, renderPage, renderSettingsPage } from "../src/views/render.js";
+import { renderDashboardPage, renderDraftsPage, renderPage, renderSettingsPage, type NeedsApprovalProjectGroup } from "../src/views/render.js";
 import { renderScheduledHistoryPage } from "../src/views/scheduled-history.js";
 import { renderEngagementPage } from "../src/views/engagement.js";
 import { renderLinksPage, renderProductsPage, renderTrafficPage } from "../src/views/traffic.js";
@@ -164,6 +164,42 @@ function groupDeployedAppsByProject(apps: DeployedApp[], products: Product[]): {
   }
 
   return { groups: [...groupByProductId.values()], ungrouped };
+}
+
+// Groups the drafts waiting for approval by project, same join as
+// groupDeployedAppsByProject but by the draft's own productId (no hostname
+// matching needed, since a draft already records which product it's for).
+// Within a group, oldest-waiting (createdAt ascending) surfaces first; groups
+// themselves are ordered by urgency - whichever project's oldest draft has
+// waited longest sorts first. Drafts with no product, or a product that no
+// longer exists, fall into "unassigned" rather than being dropped.
+function groupDraftsByProject(drafts: Draft[], products: Product[]): { groups: NeedsApprovalProjectGroup[]; unassigned: Draft[] } {
+  const byCreatedAtAsc = (a: Draft, b: Draft) => Date.parse(a.createdAt) - Date.parse(b.createdAt);
+  const productById = new Map(products.map((p) => [p.id, p]));
+  const draftsByProductId = new Map<string, Draft[]>();
+  const unassigned: Draft[] = [];
+
+  for (const draft of drafts) {
+    const product = draft.productId ? productById.get(draft.productId) : undefined;
+    if (!product) {
+      unassigned.push(draft);
+      continue;
+    }
+    const existing = draftsByProductId.get(product.id);
+    if (existing) {
+      existing.push(draft);
+    } else {
+      draftsByProductId.set(product.id, [draft]);
+    }
+  }
+
+  const groups: NeedsApprovalProjectGroup[] = [...draftsByProductId.entries()].map(([productId, groupDrafts]) => ({
+    product: { id: productId, name: productById.get(productId)!.name },
+    drafts: [...groupDrafts].sort(byCreatedAtAsc)
+  }));
+  groups.sort((a, b) => Date.parse(a.drafts[0].createdAt) - Date.parse(b.drafts[0].createdAt));
+
+  return { groups, unassigned: [...unassigned].sort(byCreatedAtAsc) };
 }
 
 function renderFlash(path: string, message: string): string {
@@ -711,6 +747,7 @@ export class WorkerApp {
         ).results.map((r) => String(r.draft_id))
       );
       const needsApproval = allDrafts.filter((d) => !d.approvedAt && d.body.trim() && !settledDraftIds.has(d.id));
+      const { groups: needsApprovalGroups, unassigned: needsApprovalUnassigned } = groupDraftsByProject(needsApproval, products);
       const blockedRows = await this.env.DB
         .prepare("SELECT DISTINCT draft_id FROM blocked_publishes ORDER BY blocked_at DESC LIMIT 50")
         .all<{ draft_id: string }>();
@@ -730,7 +767,8 @@ export class WorkerApp {
         isConnected: Boolean(threadsConnection?.accessToken),
         accountHandle: threadsConnection?.accountName || null,
         defaultTimeZone: this.env.DEFAULT_TIME_ZONE,
-        needsApproval,
+        needsApprovalGroups,
+        needsApprovalUnassigned,
         blockedDraftIds,
         upcoming: allSchedules.filter((s) => s.isActive).slice(0, 5),
         recent,
