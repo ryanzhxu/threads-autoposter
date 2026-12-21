@@ -64,10 +64,22 @@ async function fetchList<T>(url: string, apiToken: string, fetchImpl?: FetchLike
 // load-bearing for the page - the token may lack scope for them - so a
 // failure here degrades to "no URL" for the affected workers rather than
 // failing the whole apps list.
-async function fetchWorkerUrlLookup(accountBase: string, apiToken: string, fetchImpl?: FetchLike): Promise<{ customDomainByScript: Map<string, string>; workersDevSubdomain: string | null }> {
+// A single script can have more than one Custom Domain bound (e.g. a public
+// site plus its own admin subdomain) - collecting all of them per script,
+// rather than keeping only the last one seen, is what lets listDeployedApps
+// pick the right one to show instead of silently landing on whichever
+// happened to come back last from the API.
+function pickPrimaryHostname(hostnames: string[]): string {
+  return [...hostnames].sort((a, b) => {
+    const depthDiff = a.split(".").length - b.split(".").length;
+    return depthDiff !== 0 ? depthDiff : a.length - b.length;
+  })[0];
+}
+
+async function fetchWorkerUrlLookup(accountBase: string, apiToken: string, fetchImpl?: FetchLike): Promise<{ customDomainByScript: Map<string, string[]>; workersDevSubdomain: string | null }> {
   const doFetch = fetchImpl ?? fetch;
   const headers = { Authorization: `Bearer ${apiToken}` };
-  const customDomainByScript = new Map<string, string>();
+  const customDomainByScript = new Map<string, string[]>();
   let workersDevSubdomain: string | null = null;
 
   try {
@@ -75,7 +87,11 @@ async function fetchWorkerUrlLookup(accountBase: string, apiToken: string, fetch
     if (domainsRes.ok) {
       const payload = (await domainsRes.json()) as CloudflareListResponse<WorkersCustomDomain>;
       if (payload.success) {
-        for (const domain of payload.result ?? []) customDomainByScript.set(domain.service, domain.hostname);
+        for (const domain of payload.result ?? []) {
+          const existing = customDomainByScript.get(domain.service);
+          if (existing) existing.push(domain.hostname);
+          else customDomainByScript.set(domain.service, [domain.hostname]);
+        }
       }
     }
   } catch {
@@ -116,7 +132,8 @@ export async function listDeployedApps(options: {
   const { customDomainByScript, workersDevSubdomain } = await fetchWorkerUrlLookup(accountBase, options.apiToken, options.fetchImpl);
 
   const workerApps: DeployedApp[] = workers.map((w) => {
-    const customDomain = customDomainByScript.get(w.id);
+    const customDomains = customDomainByScript.get(w.id);
+    const customDomain = customDomains ? pickPrimaryHostname(customDomains) : undefined;
     const workersDevUrl = workersDevSubdomain ? `https://${w.id}.${workersDevSubdomain}.workers.dev` : null;
     return {
       id: `worker:${w.id}`,

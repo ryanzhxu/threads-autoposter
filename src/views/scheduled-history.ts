@@ -1,6 +1,6 @@
-import { formatDateTime, localDateString } from "../lib/time.js";
+import { localDateString } from "../lib/time.js";
 import type { Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
-import { escapeHtml, MONTH_NAMES, renderPage, statusPill } from "./render.js";
+import { escapeHtml, MONTH_NAMES, renderPage, statusPill, timeCell } from "./render.js";
 
 export function renderScheduledHistoryPage(input: {
   drafts: Draft[];
@@ -84,7 +84,7 @@ export function renderScheduledHistoryPage(input: {
                   <tr data-next-run-date="${localDateString(schedule.nextRunAt, schedule.timeZone)}">
                     <td>${escapeHtml(schedule.label)}<div class="muted">${escapeHtml(schedule.scheduleType)}</div></td>
                     <td>${escapeHtml(schedule.draftTitle)}</td>
-                    <td>${escapeHtml(formatDateTime(schedule.nextRunAt, schedule.timeZone))}</td>
+                    <td>${timeCell(schedule.nextRunAt, schedule.timeZone)}</td>
                     <td>${statusPill(schedule.isActive ? "active" : "paused")}</td>
                     <td>
                       <form method="post" action="/schedules/${schedule.id}/delete">
@@ -112,7 +112,7 @@ export function renderScheduledHistoryPage(input: {
                   <tr>
                     <td>${escapeHtml(job.mode)}</td>
                     <td>${statusPill(job.status)}</td>
-                    <td class="mono">${escapeHtml(formatDateTime(job.createdAt, input.defaultTimeZone))}</td>
+                    <td class="mono">${timeCell(job.createdAt, input.defaultTimeZone)}</td>
                     <td>
                       ${job.publishedUrl ? `<a href="${escapeHtml(job.publishedUrl)}" target="_blank" rel="noreferrer">Open post</a>` : ""}
                       ${job.providerPostId ? `<div class="mono">${escapeHtml(job.providerPostId)}</div>` : ""}

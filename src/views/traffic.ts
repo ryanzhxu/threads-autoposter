@@ -1,5 +1,4 @@
-import { escapeHtml, renderPage, safeHref } from "./render.js";
-import { formatDateTime } from "../lib/time.js";
+import { escapeHtml, renderPage, safeHref, timeCell } from "./render.js";
 import type { Product, TrafficSource } from "../../worker/traffic/repository.js";
 import type { Link } from "../../worker/links.js";
 
@@ -118,7 +117,7 @@ function sourceBlock(sources: TrafficSource[], defaultTimeZone: string): string 
           (source) => `<tr>
             <td>${escapeHtml(source.label || source.id)}</td>
             <td>${escapeHtml(TIER_LABEL[source.kind] ?? source.kind)}</td>
-            <td class="mono">${source.lastPolledAt ? escapeHtml(formatDateTime(source.lastPolledAt, defaultTimeZone)) : "never"}</td>
+            <td class="mono">${source.lastPolledAt ? timeCell(source.lastPolledAt, defaultTimeZone) : "never"}</td>
             <td>${source.lastError ? `<span class="pill error">${escapeHtml(source.lastError)}</span>` : `<span class="pill success">ok</span>`}</td>
           </tr>`
         )

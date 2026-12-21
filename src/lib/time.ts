@@ -1,10 +1,12 @@
 import dayjs from "dayjs";
+import relativeTime from "dayjs/plugin/relativeTime.js";
 import timezone from "dayjs/plugin/timezone.js";
 import utc from "dayjs/plugin/utc.js";
 import type { ScheduleType } from "../types/domain.js";
 
 dayjs.extend(utc);
 dayjs.extend(timezone);
+dayjs.extend(relativeTime);
 
 export interface NextRunInput {
   scheduleType: ScheduleType;
@@ -87,4 +89,16 @@ export function formatDateTime(value: string | null, timeZone: string): string {
 
 export function localDateString(value: string, timeZone: string): string {
   return dayjs(value).tz(timeZone).format("YYYY-MM-DD");
+}
+
+// A short relative label ("3h ago") for the visible text, and the full
+// absolute local datetime (what formatDateTime produces) for a hover
+// tooltip - views wire `title` to `.full` so hovering (or long-pressing on
+// touch) reveals the exact moment without cluttering the row by default.
+export function relativeTimeLabel(value: string | null, timeZone: string): { short: string; full: string } {
+  const full = formatDateTime(value, timeZone);
+  if (!value || !dayjs(value).isValid()) {
+    return { short: full, full };
+  }
+  return { short: dayjs(value).fromNow(), full };
 }

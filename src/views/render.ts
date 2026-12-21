@@ -1,5 +1,5 @@
 import { splitThreadSegments } from "../lib/text.js";
-import { formatDateTime } from "../lib/time.js";
+import { relativeTimeLabel } from "../lib/time.js";
 import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
 
 const DEFAULT_APP_NAME = "Flywheel";
@@ -18,6 +18,14 @@ export const MONTH_NAMES = [
   "November",
   "December"
 ];
+
+// A short relative label ("3h ago") as the visible text, with the full
+// local datetime in a hover title - shared by every view that shows a
+// timestamp, so the full-on-hover behavior stays consistent everywhere.
+export function timeCell(value: string | null, timeZone: string): string {
+  const { short, full } = relativeTimeLabel(value, timeZone);
+  return `<span title="${escapeHtml(full)}">${escapeHtml(short)}</span>`;
+}
 
 export function escapeHtml(input: string): string {
   return input
@@ -222,7 +230,7 @@ export function renderDashboardPage(input: {
           ${input.upcoming.map((s) => `
             <div style="padding:10px 0; border-bottom:1px solid var(--line);">
               <strong>${escapeHtml(s.draftTitle)}</strong>
-              <p class="muted mono">${escapeHtml(formatDateTime(s.nextRunAt, s.timeZone))}</p>
+              <p class="muted mono">${timeCell(s.nextRunAt, s.timeZone)}</p>
             </div>`).join("")}
         </article>
         <article class="card">
@@ -230,7 +238,7 @@ export function renderDashboardPage(input: {
           ${input.recent.length === 0 ? `<p class="muted">Nothing published yet.</p>` : ""}
           ${input.recent.map((r) => `
             <div style="padding:10px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px;">
-              <span>${statusPill(r.job.status)} <span class="mono">${escapeHtml(formatDateTime(r.job.createdAt, input.defaultTimeZone))}</span></span>
+              <span>${statusPill(r.job.status)} <span class="mono">${timeCell(r.job.createdAt, input.defaultTimeZone)}</span></span>
               <span>${r.clicks === null ? `<span class="muted">no link</span>` : `${r.clicks.toLocaleString("en-US")} clicks`}</span>
             </div>`).join("")}
         </article>
