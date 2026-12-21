@@ -9,6 +9,14 @@ function lastDeployCell(lastDeployAt: string | null, timeZone: string): string {
   return lastDeployAt ? escapeHtml(formatDateTime(lastDeployAt, timeZone)) : "—";
 }
 
+// Reports the Cloudflare resource kind honestly (Pages vs Worker) rather
+// than claiming a role (frontend/API) - a Worker here might be a pure API,
+// a combined frontend+API, or something else entirely, and guessing wrong
+// is exactly the mistake this grouping redesign was asked to fix.
+function kindLabel(kind: DeployedApp["kind"]): string {
+  return kind === "worker" ? "Worker" : "Pages";
+}
+
 function sourcePill(kind: DeployedApp["kind"]): string {
   return kind === "worker" ? "Cloudflare Worker" : "Cloudflare Pages";
 }
@@ -18,40 +26,66 @@ function statusPill(status: DeployedApp["status"]): string {
   return `<span class="pill ${tone}">${escapeHtml(status)}</span>`;
 }
 
-// A Pages app is what an actual user visits, so clicking it should go
-// straight to the live page; a Worker is a backend/API server, so its
-// primary action opens its root API URL instead. Neither link is a guess
-// for Pages (Cloudflare reports its domain directly); for a Worker it may be
-// a best-effort workers.dev guess (see resolveWorkerUrl in cloudflare.ts)
-// when no custom domain is bound, hence "No public URL found" when neither
-// resolved rather than fabricating one.
-function appCard(app: DeployedApp, defaultTimeZone: string): string {
-  const actionLabel = app.kind === "pages" ? "Visit site" : "Open API";
+// A project's single status pill reflects the resource most in need of
+// attention, not just the first one in the list - a failed resource should
+// never be hidden behind a sibling resource that happens to be live.
+function worstStatus(apps: DeployedApp[]): DeployedApp["status"] {
+  if (apps.some((app) => app.status === "failed")) return "failed";
+  if (apps.some((app) => app.status === "building")) return "building";
+  return "live";
+}
+
+export interface DeployedAppsProjectGroup {
+  product: { id: string; name: string; url: string };
+  apps: DeployedApp[];
+}
+
+function resourceRow(app: DeployedApp, defaultTimeZone: string): string {
   return `
-    <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-left:16px; flex-wrap:wrap;">
+        <span>${kindLabel(app.kind)} · ${escapeHtml(app.name)}</span>
+        <span style="display:flex; gap:14px; align-items:center;">
+          <span class="muted">${lastDeployCell(app.lastDeployAt, defaultTimeZone)}</span>
+          <a class="muted" href="/deployed-apps/${encodeURIComponent(app.id)}">Details</a>
+        </span>
+      </div>`;
+}
+
+function projectCard(group: DeployedAppsProjectGroup, defaultTimeZone: string): string {
+  return `
+    <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-        <strong>${escapeHtml(app.name)}</strong>
-        ${statusPill(app.status)}
+        <strong>${escapeHtml(group.product.name)}</strong>
+        <div style="display:flex; gap:10px; align-items:center;">
+          ${statusPill(worstStatus(group.apps))}
+          <a class="button" href="${safeHref(group.product.url)}" target="_blank" rel="noreferrer">Visit ${escapeHtml(group.product.name)} ↗</a>
+        </div>
       </div>
-      <p class="muted" style="margin:0;">Deployed ${lastDeployCell(app.lastDeployAt, defaultTimeZone)}</p>
-      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-        ${app.url
-          ? `<a class="button" href="${safeHref(app.url)}" target="_blank" rel="noreferrer">${actionLabel} ↗</a>`
-          : `<span class="muted">No public URL found</span>`}
-        <a class="button secondary" href="/deployed-apps/${encodeURIComponent(app.id)}">Details</a>
+      <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
+      ${group.apps.map((app) => resourceRow(app, defaultTimeZone)).join("")}
+    </article>`;
+}
+
+function ungroupedCard(app: DeployedApp, defaultTimeZone: string): string {
+  return `
+    <article class="card" style="margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+      <div>
+        <strong>${escapeHtml(app.name)} (${kindLabel(app.kind)})</strong>
+        <p class="muted" style="margin:0;">No product registered for this hostname yet · ${lastDeployCell(app.lastDeployAt, defaultTimeZone)}</p>
       </div>
+      <a class="button secondary" href="/products">Register as a project</a>
     </article>`;
 }
 
 export function renderDeployedAppsPage(input: {
-  apps: DeployedApp[];
+  groups: DeployedAppsProjectGroup[];
+  ungrouped: DeployedApp[];
   loadError?: string;
   appName?: string;
   flash?: string;
   defaultTimeZone: string;
 }): string {
-  const pagesApps = input.apps.filter((app) => app.kind === "pages");
-  const workerApps = input.apps.filter((app) => app.kind === "worker");
+  const isEmpty = input.groups.length === 0 && input.ungrouped.length === 0;
 
   const body = input.loadError
     ? `
@@ -66,20 +100,14 @@ export function renderDeployedAppsPage(input: {
           <h2>Deployed apps</h2>
           <a href="/deployed-apps">Rescan</a>
         </div>
-        ${input.apps.length === 0 ? `<p class="muted">No deployed apps found.</p>` : ""}
+        ${isEmpty ? `<p class="muted">No deployed apps found.</p>` : ""}
       </article>
-      ${input.apps.length === 0
+      ${input.groups.map((group) => projectCard(group, input.defaultTimeZone)).join("")}
+      ${input.ungrouped.length === 0
         ? ""
         : `
-          <h3 style="margin-top:18px;">User-facing apps</h3>
-          ${pagesApps.length === 0
-            ? `<p class="muted">No user-facing apps found.</p>`
-            : pagesApps.map((app) => appCard(app, input.defaultTimeZone)).join("")}
-
-          <h3 style="margin-top:18px;">Backend &amp; APIs</h3>
-          ${workerApps.length === 0
-            ? `<p class="muted">No backend/API workers found.</p>`
-            : workerApps.map((app) => appCard(app, input.defaultTimeZone)).join("")}
+          <h3 style="margin-top:18px;">Not yet linked to a project</h3>
+          ${input.ungrouped.map((app) => ungroupedCard(app, input.defaultTimeZone)).join("")}
         `}
     `;
 
@@ -110,7 +138,7 @@ export function renderDeployedAppDetailPage(input: {
         <h2>${escapeHtml(app.name)}</h2>
         <p><strong>Source:</strong> ${sourcePill(app.kind)}</p>
         <p><strong>Status:</strong> ${statusPill(app.status)}</p>
-        <p><strong>${app.kind === "pages" ? "Live URL" : "API root URL"}:</strong> ${app.url ? `<a href="${safeHref(app.url)}" target="_blank" rel="noreferrer">${escapeHtml(app.url)}</a>` : "—"}</p>
+        <p><strong>URL:</strong> ${app.url ? `<a href="${safeHref(app.url)}" target="_blank" rel="noreferrer">${escapeHtml(app.url)}</a>` : "—"}</p>
         <p><strong>Last deploy:</strong> <span class="mono">${lastDeployCell(app.lastDeployAt, input.defaultTimeZone)}</span></p>
       </article>
     `
