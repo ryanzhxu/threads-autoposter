@@ -44,9 +44,9 @@ const emptyDashboard = {
 };
 
 describe("app shell", () => {
-  it("names the app flyWheel by default", () => {
+  it("names the app Flywheel by default", () => {
     const html = renderPage({ title: "Overview", body: "", active: "/" });
-    expect(html).toContain("flyWheel");
+    expect(html).toContain("Flywheel");
     expect(html).not.toContain("Threads Autoposter");
   });
 
