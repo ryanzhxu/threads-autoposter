@@ -1,4 +1,5 @@
 import { splitThreadSegments } from "../lib/text.js";
+import { formatDateTime } from "../lib/time.js";
 import type { AppSettings, Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
 
 const DEFAULT_APP_NAME = "Flywheel";
@@ -170,6 +171,7 @@ export function renderDashboardPage(input: {
   recent: Array<{ job: PublishJob; clicks: number | null }>;
   appName?: string;
   accountHandle?: string | null;
+  defaultTimeZone: string;
 }): string {
   return renderPage({
     title: "Needs approval",
@@ -220,7 +222,7 @@ export function renderDashboardPage(input: {
           ${input.upcoming.map((s) => `
             <div style="padding:10px 0; border-bottom:1px solid var(--line);">
               <strong>${escapeHtml(s.draftTitle)}</strong>
-              <p class="muted mono">${escapeHtml(s.nextRunAt)}</p>
+              <p class="muted mono">${escapeHtml(formatDateTime(s.nextRunAt, s.timeZone))}</p>
             </div>`).join("")}
         </article>
         <article class="card">
@@ -228,7 +230,7 @@ export function renderDashboardPage(input: {
           ${input.recent.length === 0 ? `<p class="muted">Nothing published yet.</p>` : ""}
           ${input.recent.map((r) => `
             <div style="padding:10px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px;">
-              <span>${statusPill(r.job.status)} <span class="mono">${escapeHtml(r.job.createdAt)}</span></span>
+              <span>${statusPill(r.job.status)} <span class="mono">${escapeHtml(formatDateTime(r.job.createdAt, input.defaultTimeZone))}</span></span>
               <span>${r.clicks === null ? `<span class="muted">no link</span>` : `${r.clicks.toLocaleString("en-US")} clicks`}</span>
             </div>`).join("")}
         </article>

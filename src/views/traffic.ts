@@ -1,4 +1,5 @@
 import { escapeHtml, renderPage, safeHref } from "./render.js";
+import { formatDateTime } from "../lib/time.js";
 import type { Product, TrafficSource } from "../../worker/traffic/repository.js";
 import type { Link } from "../../worker/links.js";
 
@@ -13,6 +14,7 @@ export interface ProductTraffic {
 export interface TrafficPageInput {
   products: ProductTraffic[];
   days: number;
+  defaultTimeZone: string;
   appName?: string;
   flash?: string;
   loadError?: string;
@@ -103,7 +105,7 @@ function metricBlock(metric: string, points: Array<{ date: string; value: number
     </div>`;
 }
 
-function sourceBlock(sources: TrafficSource[]): string {
+function sourceBlock(sources: TrafficSource[], defaultTimeZone: string): string {
   if (sources.length === 0) {
     return `<p class="muted">No traffic source is configured for this product yet.</p>`;
   }
@@ -116,7 +118,7 @@ function sourceBlock(sources: TrafficSource[]): string {
           (source) => `<tr>
             <td>${escapeHtml(source.label || source.id)}</td>
             <td>${escapeHtml(TIER_LABEL[source.kind] ?? source.kind)}</td>
-            <td class="mono">${escapeHtml(source.lastPolledAt ?? "never")}</td>
+            <td class="mono">${source.lastPolledAt ? escapeHtml(formatDateTime(source.lastPolledAt, defaultTimeZone)) : "never"}</td>
             <td>${source.lastError ? `<span class="pill error">${escapeHtml(source.lastError)}</span>` : `<span class="pill success">ok</span>`}</td>
           </tr>`
         )
@@ -145,7 +147,7 @@ export function renderTrafficPage(input: TrafficPageInput): string {
               ${metrics.length === 0 ? `<p class="muted">No metrics recorded in the last ${input.days} days.</p>` : ""}
               ${metrics.map((metric) => metricBlock(metric, entry.series[metric])).join("")}
               <h3 style="margin-top:16px;">Sources</h3>
-              ${sourceBlock(entry.sources)}
+              ${sourceBlock(entry.sources, input.defaultTimeZone)}
             </article>`;
         })
         .join("")}`;

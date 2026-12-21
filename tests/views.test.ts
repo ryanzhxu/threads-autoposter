@@ -38,6 +38,7 @@ const emptyDashboard = {
   blockedDraftIds: [],
   upcoming: [],
   recent: [],
+  defaultTimeZone: "UTC",
   traffic: { products: 1, pageviews7d: 3200, clicks7d: 48, stalestSourceHours: 1, failingSources: 0 }
 };
 
