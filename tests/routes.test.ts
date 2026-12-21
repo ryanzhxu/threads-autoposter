@@ -6,6 +6,7 @@ import { D1DraftRepository } from "../worker/repositories.js";
 import { TrafficRepository } from "../worker/traffic/repository.js";
 import { createTestWorker, TEST_ADMIN_KEY, type TestWorker } from "./helpers/worker.js";
 import { linkifyBody } from "../src/views/render.js";
+import type { Env } from "../worker/types.js";
 
 const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/scheduled", "/settings", "/engagement", "/healthz"];
 
@@ -15,8 +16,8 @@ const GET_PAGE_ROUTES = ["/", "/traffic", "/products", "/links", "/drafts", "/sc
 // heavily across future phases, and "close what you open" is the default
 // worth setting now rather than after a handle leak actually matters.
 const openWorkers: TestWorker[] = [];
-function newWorker(): TestWorker {
-  const worker = createTestWorker();
+function newWorker(overrides?: Partial<Env>): TestWorker {
+  const worker = createTestWorker(overrides);
   openWorkers.push(worker);
   return worker;
 }
@@ -457,6 +458,37 @@ describe("POST /drafts/generate", () => {
     const draft = await w.db.prepare("SELECT product_id, link_id FROM drafts WHERE id = ?").bind(payload.draftId).first<{ product_id: string; link_id: string }>();
     expect(draft?.product_id).toBe("prod_quirky");
     expect(draft?.link_id).not.toBeNull();
+  });
+
+  // Live Anthropic behavior observed in production: Claude sometimes wraps
+  // its JSON reply in a code fence with a line of commentary before and
+  // after it, and sometimes returns hashtags as a JSON array rather than
+  // the requested string - either one on its own used to fall through to
+  // the JSON.parse catch block and silently produce a "fallback" draft
+  // instead of a real one.
+  it("parses a real Claude reply even with commentary around the JSON and hashtags returned as an array", async () => {
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+      content: [
+        { type: "thinking", thinking: "deciding on an angle" },
+        { type: "text", text: 'Sure, here you go:\n```json\n{"title":"No signup, just play","body":"Real generated body text.","hashtags":["#CasualGaming","#NoSignUp"]}\n```\nLet me know if you want another angle.' }
+      ]
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const w = newWorker({ ANTHROPIC_API_KEY: "test-key" });
+      const res = await w.postForm(
+        "/drafts/generate",
+        { topic: "A new feature" },
+        { accept: "application/json" }
+      );
+      const payload = await res.json() as { title: string; body: string; hashtags: string; generationMode: string };
+      expect(payload.generationMode).toBe("anthropic");
+      expect(payload.title).toBe("No signup, just play");
+      expect(payload.body).toBe("Real generated body text.");
+      expect(payload.hashtags).toBe("#CasualGaming #NoSignUp");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
