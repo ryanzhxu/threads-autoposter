@@ -31,6 +31,16 @@ interface CloudflareListResponse<T> {
   errors?: Array<{ message?: string }> | null;
 }
 
+interface WorkersSubdomainResponse {
+  success: boolean;
+  result?: { subdomain?: string } | null;
+}
+
+interface WorkersCustomDomain {
+  hostname: string;
+  service: string;
+}
+
 async function fetchList<T>(url: string, apiToken: string, fetchImpl?: FetchLike): Promise<T[]> {
   const doFetch = fetchImpl ?? fetch;
   const response = await doFetch(url, { headers: { Authorization: `Bearer ${apiToken}` } });
@@ -45,6 +55,44 @@ async function fetchList<T>(url: string, apiToken: string, fetchImpl?: FetchLike
     throw new Error(`Cloudflare request to ${url} failed: ${(payload.errors ?? []).map((e) => e.message).join("; ")}`);
   }
   return payload.result ?? [];
+}
+
+// Best-effort: a Worker's "root API URL" isn't in the Scripts list at all, so
+// it's resolved from two separate account-wide Cloudflare endpoints (Workers
+// Custom Domains, and the account's workers.dev subdomain), fetched once and
+// reused for every script rather than per-script. Neither call is
+// load-bearing for the page - the token may lack scope for them - so a
+// failure here degrades to "no URL" for the affected workers rather than
+// failing the whole apps list.
+async function fetchWorkerUrlLookup(accountBase: string, apiToken: string, fetchImpl?: FetchLike): Promise<{ customDomainByScript: Map<string, string>; workersDevSubdomain: string | null }> {
+  const doFetch = fetchImpl ?? fetch;
+  const headers = { Authorization: `Bearer ${apiToken}` };
+  const customDomainByScript = new Map<string, string>();
+  let workersDevSubdomain: string | null = null;
+
+  try {
+    const domainsRes = await doFetch(`${accountBase}/workers/domains`, { headers });
+    if (domainsRes.ok) {
+      const payload = (await domainsRes.json()) as CloudflareListResponse<WorkersCustomDomain>;
+      if (payload.success) {
+        for (const domain of payload.result ?? []) customDomainByScript.set(domain.service, domain.hostname);
+      }
+    }
+  } catch {
+    // leave customDomainByScript empty
+  }
+
+  try {
+    const subdomainRes = await doFetch(`${accountBase}/workers/subdomain`, { headers });
+    if (subdomainRes.ok) {
+      const payload = (await subdomainRes.json()) as WorkersSubdomainResponse;
+      if (payload.success && payload.result?.subdomain) workersDevSubdomain = payload.result.subdomain;
+    }
+  } catch {
+    // leave workersDevSubdomain null
+  }
+
+  return { customDomainByScript, workersDevSubdomain };
 }
 
 export async function listDeployedApps(options: {
@@ -65,15 +113,20 @@ export async function listDeployedApps(options: {
   // the only way to see more than 10, which is explicitly out of scope here.
   const workers = await fetchList<WorkerScript>(`${accountBase}/workers/scripts?per_page=100`, options.apiToken, options.fetchImpl);
   const pages = await fetchList<PagesProject>(`${accountBase}/pages/projects`, options.apiToken, options.fetchImpl);
+  const { customDomainByScript, workersDevSubdomain } = await fetchWorkerUrlLookup(accountBase, options.apiToken, options.fetchImpl);
 
-  const workerApps: DeployedApp[] = workers.map((w) => ({
-    id: `worker:${w.id}`,
-    name: w.id,
-    kind: "worker",
-    url: null,
-    status: "live",
-    lastDeployAt: w.modified_on ?? null
-  }));
+  const workerApps: DeployedApp[] = workers.map((w) => {
+    const customDomain = customDomainByScript.get(w.id);
+    const workersDevUrl = workersDevSubdomain ? `https://${w.id}.${workersDevSubdomain}.workers.dev` : null;
+    return {
+      id: `worker:${w.id}`,
+      name: w.id,
+      kind: "worker",
+      url: customDomain ? `https://${customDomain}` : workersDevUrl,
+      status: "live",
+      lastDeployAt: w.modified_on ?? null
+    };
+  });
 
   const pagesApps: DeployedApp[] = pages.map((p) => {
     // Prefer a custom domain over the default *.pages.dev one, since that is

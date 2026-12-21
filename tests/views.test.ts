@@ -118,15 +118,18 @@ describe("needs approval preview card", () => {
     expect(html).toContain(longBody);
   });
 
-  it("shows a single topic label, not hashtag chips", () => {
+  it("shows a single topic tag inline next to the handle, link-blue like a real Threads topic tag, not hashtag chips", () => {
     const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "mytopic" })] });
-    expect(html).toContain("Posts to topic: mytopic");
+    expect(html).toContain('<span style="color:#0095f6; font-weight:600;">mytopic</span>');
+    expect(html).toContain("›");
+    expect(html).not.toContain("Posts to topic:");
   });
 
-  it("warns and does not show a topic label when hashtags is blank", () => {
+  it("warns and does not show a topic tag when hashtags is blank", () => {
     const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "" })] });
     expect(html).toMatch(/topic tag/i);
-    expect(html).not.toContain("Posts to topic:");
+    expect(html).not.toContain("#0095f6");
+    expect(html).not.toContain("›");
   });
 
   it("shows an N-part thread note using real publish segmentation, not draft.hashtags", () => {
@@ -172,16 +175,14 @@ describe("needs approval preview card", () => {
     expect(edit).toBeLessThan(reject);
   });
 
-  it("styles Edit as plain muted text, not a pill button, matching the approved mockup", () => {
+  it("styles Edit as a real button, consistent with Approve and Reject", () => {
     const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
-    expect(html).toContain('<a href="/drafts?draftId=d1" style="color: var(--muted); text-decoration: none;">Edit</a>');
-    expect(html).not.toContain('class="button secondary" href="/drafts?draftId=d1"');
+    expect(html).toContain('<a class="button secondary" href="/drafts?draftId=d1">Edit</a>');
   });
 
-  it("styles Reject as plain danger-colored text, not a pill button, matching the approved mockup", () => {
+  it("styles Reject as a real danger button, not plain text", () => {
     const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
-    expect(html).toContain('style="background: none; border: none; padding: 0; color: var(--danger);"');
-    expect(html).not.toMatch(/<button class="secondary"[^>]*>Reject/);
+    expect(html).toContain('<button class="danger" type="submit" data-confirm="Reject and delete this draft?">Reject</button>');
   });
 
   it("shows the real connected Threads handle instead of the placeholder", () => {

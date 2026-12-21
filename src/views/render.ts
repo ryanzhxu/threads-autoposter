@@ -186,26 +186,27 @@ export function renderDashboardPage(input: {
           return `
           <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-              <div style="display:flex; gap:10px; align-items:center;">
-                <div style="width:40px; height:40px; border-radius:50%; background:#d9d9d9;"></div>
+              <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; min-width:0;">
+                <div style="width:40px; height:40px; border-radius:50%; background:#d9d9d9; flex-shrink:0;"></div>
                 <strong>${escapeHtml(input.accountHandle ? "@" + input.accountHandle : "@yourbrand")}</strong>
+                ${topic
+                  ? `<span style="color:#999999;" aria-hidden="true">›</span><span style="color:#0095f6; font-weight:600;">${escapeHtml(topic)}</span>`
+                  : ""}
               </div>
-              <span style="color:#8e8e8e; font-size:18px;" aria-hidden="true">⋯</span>
+              <span style="color:#8e8e8e; font-size:18px; flex-shrink:0;" aria-hidden="true">⋯</span>
             </div>
             ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
             <p style="white-space: pre-wrap; margin:0;">${linkifyBody(draft.body)}</p>
             ${segments.length > 1 ? `<p class="muted" style="margin:0;">Posts as a ${segments.length}-part thread</p>` : ""}
-            ${topic
-              ? `<p class="muted" style="margin:0;">Posts to topic: ${escapeHtml(topic)}</p>`
-              : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
+            ${topic ? "" : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
             <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
-            <div style="display:flex; gap:14px; align-items:center;">
+            <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
               <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve" style="margin:0;">
                 <button class="button" type="submit">Approve</button>
               </form>
-              <a href="/drafts?draftId=${escapeHtml(draft.id)}" style="color: var(--muted); text-decoration: none;">Edit</a>
+              <a class="button secondary" href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
               <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete" style="margin:0;">
-                <button type="submit" style="background: none; border: none; padding: 0; color: var(--danger);" data-confirm="Reject and delete this draft?">Reject</button>
+                <button class="danger" type="submit" data-confirm="Reject and delete this draft?">Reject</button>
               </form>
             </div>
           </article>`;

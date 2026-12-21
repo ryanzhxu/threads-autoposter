@@ -1,6 +1,6 @@
 import type { DeployedApp } from "../../worker/deployed-apps/cloudflare.js";
 import { formatDateTime } from "../lib/time.js";
-import { escapeHtml, renderPage } from "./render.js";
+import { escapeHtml, renderPage, safeHref } from "./render.js";
 
 // Cloudflare's own timestamps (modified_on) are UTC ISO strings; this page has
 // no per-schedule time zone of its own, so it formats into the app's
@@ -18,6 +18,31 @@ function statusPill(status: DeployedApp["status"]): string {
   return `<span class="pill ${tone}">${escapeHtml(status)}</span>`;
 }
 
+// A Pages app is what an actual user visits, so clicking it should go
+// straight to the live page; a Worker is a backend/API server, so its
+// primary action opens its root API URL instead. Neither link is a guess
+// for Pages (Cloudflare reports its domain directly); for a Worker it may be
+// a best-effort workers.dev guess (see resolveWorkerUrl in cloudflare.ts)
+// when no custom domain is bound, hence "No public URL found" when neither
+// resolved rather than fabricating one.
+function appCard(app: DeployedApp, defaultTimeZone: string): string {
+  const actionLabel = app.kind === "pages" ? "Visit site" : "Open API";
+  return `
+    <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+        <strong>${escapeHtml(app.name)}</strong>
+        ${statusPill(app.status)}
+      </div>
+      <p class="muted" style="margin:0;">Deployed ${lastDeployCell(app.lastDeployAt, defaultTimeZone)}</p>
+      <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+        ${app.url
+          ? `<a class="button" href="${safeHref(app.url)}" target="_blank" rel="noreferrer">${actionLabel} ↗</a>`
+          : `<span class="muted">No public URL found</span>`}
+        <a class="button secondary" href="/deployed-apps/${encodeURIComponent(app.id)}">Details</a>
+      </div>
+    </article>`;
+}
+
 export function renderDeployedAppsPage(input: {
   apps: DeployedApp[];
   loadError?: string;
@@ -25,6 +50,9 @@ export function renderDeployedAppsPage(input: {
   flash?: string;
   defaultTimeZone: string;
 }): string {
+  const pagesApps = input.apps.filter((app) => app.kind === "pages");
+  const workerApps = input.apps.filter((app) => app.kind === "worker");
+
   const body = input.loadError
     ? `
       <article class="card">
@@ -38,28 +66,21 @@ export function renderDeployedAppsPage(input: {
           <h2>Deployed apps</h2>
           <a href="/deployed-apps">Rescan</a>
         </div>
-        ${input.apps.length === 0
-          ? `<p class="muted">No deployed apps found.</p>`
-          : `
-            <table>
-              <thead><tr><th>Name</th><th>Source</th><th>Status</th><th>Last deploy</th></tr></thead>
-              <tbody>
-                ${input.apps
-                  .map(
-                    (app) => `
-                      <tr>
-                        <td><a href="/deployed-apps/${encodeURIComponent(app.id)}">${escapeHtml(app.name)}</a></td>
-                        <td>${sourcePill(app.kind)}</td>
-                        <td>${statusPill(app.status)}</td>
-                        <td class="mono">${lastDeployCell(app.lastDeployAt, input.defaultTimeZone)}</td>
-                      </tr>
-                    `
-                  )
-                  .join("")}
-              </tbody>
-            </table>
-          `}
+        ${input.apps.length === 0 ? `<p class="muted">No deployed apps found.</p>` : ""}
       </article>
+      ${input.apps.length === 0
+        ? ""
+        : `
+          <h3 style="margin-top:18px;">User-facing apps</h3>
+          ${pagesApps.length === 0
+            ? `<p class="muted">No user-facing apps found.</p>`
+            : pagesApps.map((app) => appCard(app, input.defaultTimeZone)).join("")}
+
+          <h3 style="margin-top:18px;">Backend &amp; APIs</h3>
+          ${workerApps.length === 0
+            ? `<p class="muted">No backend/API workers found.</p>`
+            : workerApps.map((app) => appCard(app, input.defaultTimeZone)).join("")}
+        `}
     `;
 
   return renderPage({
@@ -89,7 +110,7 @@ export function renderDeployedAppDetailPage(input: {
         <h2>${escapeHtml(app.name)}</h2>
         <p><strong>Source:</strong> ${sourcePill(app.kind)}</p>
         <p><strong>Status:</strong> ${statusPill(app.status)}</p>
-        <p><strong>URL:</strong> ${app.url ? `<a href="${escapeHtml(app.url)}" target="_blank" rel="noreferrer">${escapeHtml(app.url)}</a>` : "—"}</p>
+        <p><strong>${app.kind === "pages" ? "Live URL" : "API root URL"}:</strong> ${app.url ? `<a href="${safeHref(app.url)}" target="_blank" rel="noreferrer">${escapeHtml(app.url)}</a>` : "—"}</p>
         <p><strong>Last deploy:</strong> <span class="mono">${lastDeployCell(app.lastDeployAt, input.defaultTimeZone)}</span></p>
       </article>
     `
