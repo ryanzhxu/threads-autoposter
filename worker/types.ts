@@ -43,9 +43,6 @@ export interface Env {
   STATS_KEY?: string;
   CF_API_TOKEN?: string;
   CF_ACCOUNT_ID?: string;
-  GEMINI_API_KEY?: string;
-  GEMINI_MODEL?: string;
-  GEMINI_API_BASE_URL?: string;
   ANTHROPIC_API_KEY?: string;
   ANTHROPIC_MODEL?: string;
   RESEND_API_KEY?: string;

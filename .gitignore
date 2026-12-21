@@ -13,3 +13,6 @@ coverage
 
 # Local copy of the ADMIN_KEY secret, for the operator only. Never commit.
 .admin-key.local
+
+# Local secrets for `wrangler dev`. Never commit.
+.dev.vars

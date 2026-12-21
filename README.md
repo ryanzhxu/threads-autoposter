@@ -1,10 +1,10 @@
 # Flywheel
 
-A Cloudflare Worker (D1 + Queues) for drafting, scheduling, and publishing Threads posts, with Gemini-generated copy and Meta Threads OAuth wiring points.
+A Cloudflare Worker (D1 + Queues) for drafting, scheduling, and publishing Threads posts, with Anthropic-generated copy and Meta Threads OAuth wiring points.
 
 It is designed to be useful before real credentials are added:
 
-- Gemini generation falls back to deterministic placeholder content when no API key is present.
+- Draft generation falls back to deterministic placeholder content when no Anthropic API key is present.
 - Publishing runs in dry-run mode by default, so scheduled jobs still exercise the queue and history screens.
 - Threads OAuth and publish flows are isolated behind services so real credentials can be dropped in later without restructuring the app.
 
@@ -48,7 +48,7 @@ Open:
 
 ## Environment wiring
 
-The Worker takes configuration from `wrangler.jsonc` `vars` and from Worker secrets set with `wrangler secret put` — there is no `.env` file loaded at runtime. See `.env.example` for the list of secret names and what each is for, and `wrangler.jsonc` for the non-secret vars (`APP_NAME`, `APP_URL`, `DEFAULT_TIME_ZONE`, `DRY_RUN_MODE`, and the Threads/Gemini base URLs).
+The Worker takes configuration from `wrangler.jsonc` `vars` and from Worker secrets set with `wrangler secret put` — there is no `.env` file loaded at runtime. See `.env.example` for the list of secret names and what each is for, and `wrangler.jsonc` for the non-secret vars (`APP_NAME`, `APP_URL`, `DEFAULT_TIME_ZONE`, `DRY_RUN_MODE`, and the Threads base URLs).
 
 In Meta app settings, add the exact callback URL for whichever origin you are testing against, e.g.:
    - `https://threads-local.test:8080/auth/threads/callback`
