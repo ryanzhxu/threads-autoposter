@@ -135,14 +135,17 @@ export function renderPage(input: {
   flash?: string;
   appName?: string;
   showBackLink?: boolean;
+  /** Root page only: the tab title is just the brand name, not "{title} • {appName}". */
+  bareTitle?: boolean;
 }): string {
   const appName = input.appName ?? DEFAULT_APP_NAME;
+  const pageTitle = input.bareTitle ? escapeHtml(appName) : `${escapeHtml(input.title)} • ${escapeHtml(appName)}`;
   return `<!DOCTYPE html>
     <html lang="en">
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>${escapeHtml(input.title)} • ${escapeHtml(appName)}</title>
+        <title>${pageTitle}</title>
         <link rel="stylesheet" href="/static/styles/app.css" />
       </head>
       <body>
@@ -244,6 +247,7 @@ export function renderDashboardPage(input: {
     title: "Needs approval",
     active: "/",
     appName: input.appName,
+    bareTitle: true,
     body: `
       <h2>Needs approval</h2>
       <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>

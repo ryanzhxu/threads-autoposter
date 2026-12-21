@@ -88,6 +88,13 @@ describe("app shell", () => {
   });
 });
 
+describe("dashboard tab title", () => {
+  it("shows just the brand name in the browser tab, not 'Needs approval • Flywheel'", () => {
+    const html = renderDashboardPage(emptyDashboard);
+    expect(html).toContain("<title>Flywheel</title>");
+  });
+});
+
 describe("overview traffic tiles", () => {
   it("shows the seven-day pageview and click totals", () => {
     const html = renderDashboardPage(emptyDashboard);
