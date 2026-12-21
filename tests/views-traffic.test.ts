@@ -77,6 +77,8 @@ describe("GET /traffic", () => {
       if (requestUrl.includes("/pages/projects")) {
         return new Response(JSON.stringify({ success: true, result: [] }));
       }
+      if (requestUrl.includes("/workers/domains")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (requestUrl.includes("/workers/subdomain")) return new Response(JSON.stringify({ success: true, result: {} }));
       throw new Error(`unexpected fetch: ${requestUrl}`);
     });
     vi.stubGlobal("fetch", fetchImpl);
@@ -111,6 +113,8 @@ describe("GET /traffic", () => {
           }]
         }));
       }
+      if (requestUrl.includes("/workers/domains")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (requestUrl.includes("/workers/subdomain")) return new Response(JSON.stringify({ success: true, result: {} }));
       throw new Error(`unexpected fetch: ${requestUrl}`);
     });
     vi.stubGlobal("fetch", fetchImpl);
@@ -161,6 +165,8 @@ describe("GET /traffic", () => {
           ]
         }));
       }
+      if (requestUrl.includes("/workers/domains")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (requestUrl.includes("/workers/subdomain")) return new Response(JSON.stringify({ success: true, result: {} }));
       throw new Error(`unexpected fetch: ${requestUrl}`);
     });
     vi.stubGlobal("fetch", fetchImpl);

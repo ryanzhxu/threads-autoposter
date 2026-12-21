@@ -21,4 +21,10 @@ describe("Theme A tokens", () => {
     expect(css).toMatch(/button:hover,\s*\n\.button:hover\s*\{/);
     expect(css).toMatch(/\.nav > a:hover\s*\{/);
   });
+
+  it("gives buttons a real click (active) state, distinct from hover", () => {
+    expect(css).toMatch(/button:active,\s*\n\.button:active\s*\{/);
+    expect(css).toMatch(/button\.secondary:active,\s*\n\.button\.secondary:active\s*\{/);
+    expect(css).toMatch(/button\.danger:active\s*\{/);
+  });
 });

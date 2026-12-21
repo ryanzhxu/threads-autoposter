@@ -7,6 +7,8 @@ function fakeFetch(bodies: Record<string, unknown>): FetchLike {
     const url = String(input);
     if (url.includes("/workers/scripts")) return new Response(JSON.stringify(bodies.workers));
     if (url.includes("/pages/projects")) return new Response(JSON.stringify(bodies.pages));
+    if (url.includes("/workers/domains")) return new Response(JSON.stringify(bodies.domains ?? { success: true, result: [] }));
+    if (url.includes("/workers/subdomain")) return new Response(JSON.stringify(bodies.subdomain ?? { success: true, result: {} }));
     throw new Error(`unexpected fetch: ${url}`);
   }) as unknown as FetchLike;
 }
@@ -33,6 +35,39 @@ describe("listDeployedApps", () => {
     });
     const apps = await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
     expect(apps.map((a) => a.name)).toEqual(["newest", "older", "never-deployed"]);
+  });
+
+  it("resolves a worker's root API url from a bound Workers Custom Domain", async () => {
+    const fetchImpl = fakeFetch({
+      workers: { success: true, result: [{ id: "my-api", modified_on: "2026-12-01T00:00:00Z" }] },
+      pages: { success: true, result: [] },
+      domains: { success: true, result: [{ hostname: "api.ryanxu.dev", service: "my-api" }] },
+      subdomain: { success: true, result: { subdomain: "ryanzhxu" } }
+    });
+    const apps = await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
+    expect(apps.find((a) => a.name === "my-api")?.url).toBe("https://api.ryanxu.dev");
+  });
+
+  it("falls back to the workers.dev url when a worker has no custom domain bound", async () => {
+    const fetchImpl = fakeFetch({
+      workers: { success: true, result: [{ id: "my-worker", modified_on: "2026-12-01T00:00:00Z" }] },
+      pages: { success: true, result: [] },
+      domains: { success: true, result: [] },
+      subdomain: { success: true, result: { subdomain: "ryanzhxu" } }
+    });
+    const apps = await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
+    expect(apps.find((a) => a.name === "my-worker")?.url).toBe("https://my-worker.ryanzhxu.workers.dev");
+  });
+
+  it("leaves a worker's url null when neither a custom domain nor a workers.dev subdomain is found", async () => {
+    const fetchImpl = fakeFetch({
+      workers: { success: true, result: [{ id: "my-worker", modified_on: "2026-12-01T00:00:00Z" }] },
+      pages: { success: true, result: [] },
+      domains: { success: false },
+      subdomain: { success: false }
+    });
+    const apps = await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
+    expect(apps.find((a) => a.name === "my-worker")?.url).toBeNull();
   });
 
   it("maps a Pages project still building to status building, and a failed one to failed", async () => {
@@ -62,10 +97,47 @@ describe("Deployed Apps views", () => {
     expect(emptyHtml).not.toMatch(/couldn.t load|failed/i);
   });
 
-  it("lists each app with its source and status", () => {
+  it("lists each app with its status, grouped under its category", () => {
     const html = renderDeployedAppsPage({ apps: [{ id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }], defaultTimeZone: "UTC" });
     expect(html).toContain("my-worker");
-    expect(html).toMatch(/Cloudflare Worker/);
+    expect(html).toMatch(/<h3[^>]*>Backend &amp; APIs<\/h3>/);
+    expect(html).toContain('<span class="pill success">live</span>');
+  });
+
+  it("separates user-facing apps (Pages) from backend/API servers (Workers) into their own sections", () => {
+    const html = renderDeployedAppsPage({
+      apps: [
+        { id: "pages:playorbit", name: "playorbit", kind: "pages", url: "https://quirky.gg", status: "live", lastDeployAt: null },
+        { id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }
+      ],
+      defaultTimeZone: "UTC"
+    });
+    const userFacingSection = html.slice(html.indexOf("User-facing apps"), html.indexOf("Backend &amp; APIs"));
+    expect(userFacingSection).toContain("playorbit");
+    expect(userFacingSection).not.toContain("my-worker");
+    const backendSection = html.slice(html.indexOf("Backend &amp; APIs"));
+    expect(backendSection).toContain("my-worker");
+    expect(backendSection).not.toContain("playorbit");
+  });
+
+  it("a user-facing app's primary action visits its live site; a backend app's opens its API root url", () => {
+    const html = renderDeployedAppsPage({
+      apps: [
+        { id: "pages:playorbit", name: "playorbit", kind: "pages", url: "https://quirky.gg", status: "live", lastDeployAt: null },
+        { id: "worker:my-api", name: "my-api", kind: "worker", url: "https://my-api.example.workers.dev", status: "live", lastDeployAt: null }
+      ],
+      defaultTimeZone: "UTC"
+    });
+    expect(html).toContain('<a class="button" href="https://quirky.gg/" target="_blank" rel="noreferrer">Visit site ↗</a>');
+    expect(html).toContain('<a class="button" href="https://my-api.example.workers.dev/" target="_blank" rel="noreferrer">Open API ↗</a>');
+  });
+
+  it("shows \"No public URL found\" instead of a dead link when a worker has no resolvable url", () => {
+    const html = renderDeployedAppsPage({
+      apps: [{ id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }],
+      defaultTimeZone: "UTC"
+    });
+    expect(html).toContain("No public URL found");
   });
 
   it("formats last deploy in the app's configured local time zone, not UTC", () => {
@@ -92,6 +164,8 @@ describe("listDeployedApps Cloudflare request shape", () => {
       requestedUrls.push(url);
       if (url.includes("/workers/scripts")) return new Response(JSON.stringify({ success: true, result: [] }));
       if (url.includes("/pages/projects")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (url.includes("/workers/domains")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (url.includes("/workers/subdomain")) return new Response(JSON.stringify({ success: true, result: {} }));
       throw new Error(`unexpected fetch: ${url}`);
     }) as unknown as FetchLike;
 

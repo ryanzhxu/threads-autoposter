@@ -108,7 +108,7 @@ function sourceBlock(sources: TrafficSource[]): string {
     return `<p class="muted">No traffic source is configured for this product yet.</p>`;
   }
 
-  return `<table class="table">
+  return `<div class="table-scroll"><table class="table">
     <thead><tr><th>Source</th><th>Tier</th><th>Last poll</th><th>State</th></tr></thead>
     <tbody>
       ${sources
@@ -122,7 +122,7 @@ function sourceBlock(sources: TrafficSource[]): string {
         )
         .join("")}
     </tbody>
-  </table>`;
+  </table></div>`;
 }
 
 export function renderTrafficPage(input: TrafficPageInput): string {
@@ -138,9 +138,9 @@ export function renderTrafficPage(input: TrafficPageInput): string {
           const metrics = Object.keys(entry.series).sort();
           return `
             <article class="card" style="margin-bottom: 18px;">
-              <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px;">
+              <div style="display:flex; justify-content:space-between; align-items:baseline; gap:12px; flex-wrap:wrap;">
                 <h2>${escapeHtml(entry.product.name)}</h2>
-                <a class="mono" href="${safeHref(entry.product.url)}">${escapeHtml(entry.product.url)}</a>
+                <a class="mono" style="overflow-wrap:break-word; word-break:break-all;" href="${safeHref(entry.product.url)}">${escapeHtml(entry.product.url)}</a>
               </div>
               ${metrics.length === 0 ? `<p class="muted">No metrics recorded in the last ${input.days} days.</p>` : ""}
               ${metrics.map((metric) => metricBlock(metric, entry.series[metric])).join("")}

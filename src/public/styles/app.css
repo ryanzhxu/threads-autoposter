@@ -222,6 +222,23 @@ button.danger:hover {
   background: #c43240;
 }
 
+button:active,
+.button:active {
+  background: #000000;
+  transform: scale(0.97);
+}
+
+button.secondary:active,
+.button.secondary:active {
+  background: rgba(16, 16, 16, 0.24);
+  transform: scale(0.97);
+}
+
+button.danger:active {
+  background: #a82535;
+  transform: scale(0.97);
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -279,6 +296,10 @@ td {
   width: 100%;
   height: 56px;
   overflow: visible;
+}
+
+.table-scroll {
+  overflow-x: auto;
 }
 
 .table {
