@@ -80,32 +80,37 @@ async function fetchWorkerUrlLookup(accountBase: string, apiToken: string, fetch
   const doFetch = fetchImpl ?? fetch;
   const headers = { Authorization: `Bearer ${apiToken}` };
   const customDomainByScript = new Map<string, string[]>();
-  let workersDevSubdomain: string | null = null;
 
-  try {
-    const domainsRes = await doFetch(`${accountBase}/workers/domains`, { headers });
-    if (domainsRes.ok) {
-      const payload = (await domainsRes.json()) as CloudflareListResponse<WorkersCustomDomain>;
-      if (payload.success) {
-        for (const domain of payload.result ?? []) {
-          const existing = customDomainByScript.get(domain.service);
-          if (existing) existing.push(domain.hostname);
-          else customDomainByScript.set(domain.service, [domain.hostname]);
-        }
+  // These two calls don't depend on each other, so they run concurrently -
+  // each still fails independently (a bad token for one doesn't block the
+  // other), just without serializing their round trips one after another.
+  const [domains, workersDevSubdomain] = await Promise.all([
+    (async (): Promise<WorkersCustomDomain[]> => {
+      try {
+        const domainsRes = await doFetch(`${accountBase}/workers/domains`, { headers });
+        if (!domainsRes.ok) return [];
+        const payload = (await domainsRes.json()) as CloudflareListResponse<WorkersCustomDomain>;
+        return payload.success ? payload.result ?? [] : [];
+      } catch {
+        return [];
       }
-    }
-  } catch {
-    // leave customDomainByScript empty
-  }
+    })(),
+    (async (): Promise<string | null> => {
+      try {
+        const subdomainRes = await doFetch(`${accountBase}/workers/subdomain`, { headers });
+        if (!subdomainRes.ok) return null;
+        const payload = (await subdomainRes.json()) as WorkersSubdomainResponse;
+        return payload.success ? payload.result?.subdomain ?? null : null;
+      } catch {
+        return null;
+      }
+    })()
+  ]);
 
-  try {
-    const subdomainRes = await doFetch(`${accountBase}/workers/subdomain`, { headers });
-    if (subdomainRes.ok) {
-      const payload = (await subdomainRes.json()) as WorkersSubdomainResponse;
-      if (payload.success && payload.result?.subdomain) workersDevSubdomain = payload.result.subdomain;
-    }
-  } catch {
-    // leave workersDevSubdomain null
+  for (const domain of domains) {
+    const existing = customDomainByScript.get(domain.service);
+    if (existing) existing.push(domain.hostname);
+    else customDomainByScript.set(domain.service, [domain.hostname]);
   }
 
   return { customDomainByScript, workersDevSubdomain };
@@ -127,9 +132,16 @@ export async function listDeployedApps(options: {
   // confirmed against the live API. It always returns up to 10 projects per
   // page with no way to raise that via query param; looping with `page` is
   // the only way to see more than 10, which is explicitly out of scope here.
-  const workers = await fetchList<WorkerScript>(`${accountBase}/workers/scripts?per_page=100`, options.apiToken, options.fetchImpl);
-  const pages = await fetchList<PagesProject>(`${accountBase}/pages/projects`, options.apiToken, options.fetchImpl);
-  const { customDomainByScript, workersDevSubdomain } = await fetchWorkerUrlLookup(accountBase, options.apiToken, options.fetchImpl);
+  // Four independent Cloudflare endpoints - fetched concurrently instead of
+  // one after another, since none of them depends on another's result. This
+  // is what made both the list page and (worse, since it calls this same
+  // function just to find one app) the per-app detail page slow: four
+  // sequential round trips instead of waiting for only the slowest one.
+  const [workers, pages, { customDomainByScript, workersDevSubdomain }] = await Promise.all([
+    fetchList<WorkerScript>(`${accountBase}/workers/scripts?per_page=100`, options.apiToken, options.fetchImpl),
+    fetchList<PagesProject>(`${accountBase}/pages/projects`, options.apiToken, options.fetchImpl),
+    fetchWorkerUrlLookup(accountBase, options.apiToken, options.fetchImpl)
+  ]);
 
   const workerApps: DeployedApp[] = workers.map((w) => {
     const customDomains = customDomainByScript.get(w.id);

@@ -216,6 +216,31 @@ describe("listDeployedApps Cloudflare request shape", () => {
     expect(pagesUrl).not.toContain("per_page");
     expect(workersUrl).toContain("per_page=100");
   });
+
+  // Real production complaint: the deployed-apps detail page took ~2s to
+  // load because this function made its four Cloudflare calls one after
+  // another. Simulating a delay per endpoint and asserting the total time
+  // stays close to one delay (not the sum of four) catches a regression
+  // back to sequential awaits that a request-order assertion wouldn't.
+  it("fetches all four Cloudflare endpoints concurrently, not one after another", async () => {
+    const DELAY_MS = 50;
+    const fetchImpl: FetchLike = vi.fn(async (input: RequestInfo | URL) => {
+      await new Promise((resolve) => setTimeout(resolve, DELAY_MS));
+      const url = String(input);
+      if (url.includes("/workers/scripts")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (url.includes("/pages/projects")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (url.includes("/workers/domains")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (url.includes("/workers/subdomain")) return new Response(JSON.stringify({ success: true, result: {} }));
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as FetchLike;
+
+    const start = Date.now();
+    await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
+    const elapsed = Date.now() - start;
+
+    // Sequential would take ~4x DELAY_MS; concurrent stays close to 1x.
+    expect(elapsed).toBeLessThan(DELAY_MS * 3);
+  });
 });
 
 describe("Deployed Apps routes", () => {
