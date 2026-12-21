@@ -7,6 +7,22 @@ document.querySelectorAll("[data-confirm]").forEach((element) => {
   });
 });
 
+// A touch device has no hover state, so the full-datetime tooltip (CSS
+// :hover) never appears there - tapping toggles it instead.
+document.querySelectorAll(".time-label").forEach((element) => {
+  element.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const wasOpen = element.classList.contains("is-open");
+    document.querySelectorAll(".time-label.is-open").forEach((other) => other.classList.remove("is-open"));
+    if (!wasOpen) {
+      element.classList.add("is-open");
+    }
+  });
+});
+document.addEventListener("click", () => {
+  document.querySelectorAll(".time-label.is-open").forEach((element) => element.classList.remove("is-open"));
+});
+
 const generateForm = document.querySelector("[data-generate-form]");
 
 if (generateForm) {

@@ -22,9 +22,14 @@ export const MONTH_NAMES = [
 // A short relative label ("3h ago") as the visible text, with the full
 // local datetime in a hover title - shared by every view that shows a
 // timestamp, so the full-on-hover behavior stays consistent everywhere.
+// A native `title` attribute never shows on a touch device - there is no
+// hover state to trigger it on iOS/Android, so the full datetime was
+// invisible there no matter how long you pressed. This renders a small
+// custom tooltip instead, shown on hover (desktop) and toggled by tapping
+// (app.js), with `tabindex` so it's keyboard-reachable too.
 export function timeCell(value: string | null, timeZone: string): string {
   const { short, full } = relativeTimeLabel(value, timeZone);
-  return `<span title="${escapeHtml(full)}">${escapeHtml(short)}</span>`;
+  return `<span class="time-label" tabindex="0">${escapeHtml(short)}<span class="time-tooltip">${escapeHtml(full)}</span></span>`;
 }
 
 export function escapeHtml(input: string): string {
@@ -237,9 +242,12 @@ export function renderDashboardPage(input: {
           <h2>Recently published</h2>
           ${input.recent.length === 0 ? `<p class="muted">Nothing published yet.</p>` : ""}
           ${input.recent.map((r) => `
-            <div style="padding:10px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px;">
+            <div style="padding:10px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
               <span>${statusPill(r.job.status)} <span class="mono">${timeCell(r.job.createdAt, input.defaultTimeZone)}</span></span>
-              <span>${r.clicks === null ? `<span class="muted">no link</span>` : `${r.clicks.toLocaleString("en-US")} clicks`}</span>
+              <span style="display:flex; gap:12px; align-items:center;">
+                ${r.job.publishedUrl ? `<a href="${safeHref(r.job.publishedUrl)}" target="_blank" rel="noreferrer">Open post</a>` : ""}
+                ${r.clicks === null ? `<span class="muted">no link</span>` : `${r.clicks.toLocaleString("en-US")} clicks`}
+              </span>
             </div>`).join("")}
         </article>
       </section>

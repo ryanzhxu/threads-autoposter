@@ -265,6 +265,31 @@ td {
   font-size: 0.92rem;
 }
 
+.time-label {
+  position: relative;
+  cursor: help;
+  border-bottom: 1px dotted var(--muted);
+}
+
+.time-tooltip {
+  display: none;
+  position: absolute;
+  bottom: 125%;
+  left: 0;
+  background: var(--ink);
+  color: #ffffff;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  z-index: 30;
+}
+
+.time-label:hover .time-tooltip,
+.time-label.is-open .time-tooltip {
+  display: block;
+}
+
 @media (max-width: 860px) {
   .grid.two,
   .grid.three {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { renderDashboardPage, renderPage } from "../src/views/render.js";
-import type { Draft } from "../src/types/domain.js";
+import { renderDashboardPage, renderPage, timeCell } from "../src/views/render.js";
+import type { Draft, PublishJob } from "../src/types/domain.js";
 
 function draftFixture(overrides: Partial<Draft> = {}): Draft {
   return {
@@ -106,6 +106,46 @@ describe("overview traffic tiles", () => {
 
   it("stays quiet when every source is healthy", () => {
     expect(renderDashboardPage(emptyDashboard)).not.toMatch(/failing/);
+  });
+});
+
+describe("timeCell", () => {
+  // A native `title` attribute shows nothing on a touch device - there's no
+  // hover state to trigger it - so the full datetime has to be a real,
+  // tappable element (app.js toggles `.is-open`), not just an attribute.
+  it("renders the relative label with the full datetime in a tappable/hoverable element, not a bare title attribute", () => {
+    const html = timeCell("2025-12-18T20:00:00Z", "UTC");
+    expect(html).toContain('<span class="time-label" tabindex="0">');
+    expect(html).toContain('<span class="time-tooltip">2025-12-18 20:00 UTC</span>');
+    expect(html).not.toMatch(/title="/);
+  });
+});
+
+describe("recently published list", () => {
+  function jobFixture(overrides: Partial<PublishJob> = {}): PublishJob {
+    return {
+      id: "j1", draftId: "d1", scheduleId: null, contentSnapshot: "", segmentsJson: "[]",
+      hashtagsSnapshot: null, mediaUrlSnapshot: null, status: "published", mode: "manual",
+      errorMessage: "", providerPostId: "p1", publishedUrl: "", scheduledFor: null,
+      startedAt: null, finishedAt: null, createdAt: "2026-12-18T20:00:00Z", updatedAt: "t",
+      ...overrides
+    };
+  }
+
+  it("links to the published post when the job has a publishedUrl", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      recent: [{ job: jobFixture({ publishedUrl: "https://www.threads.net/@me/post/123" }), clicks: null }]
+    });
+    expect(html).toContain('<a href="https://www.threads.net/@me/post/123" target="_blank" rel="noreferrer">Open post</a>');
+  });
+
+  it("shows no post link for a job with no publishedUrl, instead of a dead link", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      recent: [{ job: jobFixture({ publishedUrl: "" }), clicks: null }]
+    });
+    expect(html).not.toContain("Open post");
   });
 });
 
