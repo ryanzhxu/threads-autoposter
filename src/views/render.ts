@@ -243,7 +243,7 @@ export function renderDashboardPage(input: {
           ${input.recent.length === 0 ? `<p class="muted">Nothing published yet.</p>` : ""}
           ${input.recent.map((r) => `
             <div style="padding:10px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-              <span>${statusPill(r.job.status)} <span class="mono">${timeCell(r.job.createdAt, input.defaultTimeZone)}</span></span>
+              <a href="/drafts?draftId=${escapeHtml(r.job.draftId)}" style="text-decoration:none; color:inherit;">${statusPill(r.job.status)} <span class="mono">${timeCell(r.job.createdAt, input.defaultTimeZone)}</span></a>
               <span style="display:flex; gap:12px; align-items:center;">
                 ${r.job.publishedUrl ? `<a href="${safeHref(r.job.publishedUrl)}" target="_blank" rel="noreferrer">Open post</a>` : ""}
                 ${r.clicks === null ? `<span class="muted">no link</span>` : `${r.clicks.toLocaleString("en-US")} clicks`}
