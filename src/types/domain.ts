@@ -1,5 +1,5 @@
 export type DraftStatus = "draft" | "ready";
-export type DraftGenerationMode = "gemini" | "fallback" | "manual";
+export type DraftGenerationMode = "anthropic" | "fallback" | "manual";
 export type ScheduleType = "once" | "daily" | "weekdays" | "weekly";
 export type JobStatus = "queued" | "publishing" | "published" | "simulated" | "failed";
 

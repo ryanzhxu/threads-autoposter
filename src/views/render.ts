@@ -87,8 +87,8 @@ export function statusPill(status: string): string {
 }
 
 function generationPill(mode: Draft["generationMode"]): string {
-  if (mode === "gemini") {
-    return `<span class="pill success">Gemini</span>`;
+  if (mode === "anthropic") {
+    return `<span class="pill success">Claude</span>`;
   }
   if (mode === "fallback") {
     return `<span class="pill warn">Fallback</span>`;
@@ -329,7 +329,7 @@ export function renderDraftsPage(input: {
     body: `
       <section class="grid two">
         <article class="card">
-          <h2>Generate with Gemini</h2>
+          <h2>Generate with Claude</h2>
           <form method="post" action="/drafts/generate" data-generate-form>
             <label>Paste JSON (optional)
               <textarea name="inputJson" data-json-input placeholder='{"topic":"Interesting facts about Vancouver","sourceUrl":"","audience":"Curious locals","tone":"Playful","notes":"Share 3 to 5 surprising facts."}'></textarea>
@@ -411,7 +411,7 @@ export function renderSettingsPage(input: {
   settings: AppSettings;
   connectionLabel: string;
   hasThreadsEnv: boolean;
-  hasGeminiEnv: boolean;
+  hasAnthropicEnv: boolean;
   flash?: string;
   appName?: string;
 }): string {
@@ -440,7 +440,7 @@ export function renderSettingsPage(input: {
         </article>
         <article class="card">
           <h2>Integration status</h2>
-          <p><strong>Gemini:</strong> ${input.hasGeminiEnv ? "configured" : "placeholder mode"}</p>
+          <p><strong>Anthropic:</strong> ${input.hasAnthropicEnv ? "configured" : "placeholder mode"}</p>
           <p><strong>Threads app env:</strong> ${input.hasThreadsEnv ? "configured" : "missing values"}</p>
           <p><strong>Threads account:</strong> ${escapeHtml(input.connectionLabel)}</p>
           <div class="actions">

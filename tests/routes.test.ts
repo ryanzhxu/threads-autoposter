@@ -406,6 +406,60 @@ describe("the composer", () => {
   });
 });
 
+// With no ANTHROPIC_API_KEY, generateDraft always takes the deterministic
+// fallback path (no network call), so these assert the route contract
+// itself - the dashboard form's redirect, and the JSON contract the promo
+// skill relies on - without needing to mock the Anthropic API.
+describe("POST /drafts/generate", () => {
+  it("redirects to the drafts page for a plain form submission (the dashboard's own form)", async () => {
+    const w = newWorker();
+    const res = await w.postForm("/drafts/generate", { topic: "A new feature" });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toMatch(/^\/drafts\?draftId=/);
+  });
+
+  it("returns JSON with draftId, reviewUrl, title, body, and hashtags when asked via Accept: application/json", async () => {
+    const w = newWorker();
+    const res = await w.postForm(
+      "/drafts/generate",
+      { topic: "A new feature" },
+      { accept: "application/json" }
+    );
+    expect(res.status).toBe(200);
+    const payload = await res.json() as { draftId: string; reviewUrl: string; title: string; body: string; hashtags: string; generationMode: string };
+    expect(payload.draftId).toEqual(expect.any(String));
+    expect(payload.reviewUrl).toBe(`https://flywheel.test/drafts?draftId=${payload.draftId}`);
+    expect(payload.title.length).toBeGreaterThan(0);
+    expect(payload.body.length).toBeGreaterThan(0);
+    expect(payload.generationMode).toBe("fallback");
+  });
+
+  it("lets a caller override the generated hashtags with its own verified tag", async () => {
+    const w = newWorker();
+    const res = await w.postForm(
+      "/drafts/generate",
+      { topic: "A new feature", hashtags: "Games" },
+      { accept: "application/json" }
+    );
+    const payload = await res.json() as { hashtags: string };
+    expect(payload.hashtags).toBe("#Games");
+  });
+
+  it("still matches sourceUrl to a product and attaches a tracking link", async () => {
+    const w = newWorker();
+    const res = await w.postForm(
+      "/drafts/generate",
+      { topic: "A new feature", sourceUrl: "https://quirky.gg" },
+      { accept: "application/json" }
+    );
+    const payload = await res.json() as { draftId: string; body: string };
+    expect(payload.body).toMatch(/\/r\/mkt_[a-z0-9]{6}/);
+    const draft = await w.db.prepare("SELECT product_id, link_id FROM drafts WHERE id = ?").bind(payload.draftId).first<{ product_id: string; link_id: string }>();
+    expect(draft?.product_id).toBe("prod_quirky");
+    expect(draft?.link_id).not.toBeNull();
+  });
+});
+
 // Composing a post sets productId, linkId, and locale on the draft. The
 // legacy /drafts editor (POST /drafts/save) only ever sends
 // title/prompt/body/hashtags/etc - never those three - so saveDraft must

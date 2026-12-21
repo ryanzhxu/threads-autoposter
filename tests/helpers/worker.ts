@@ -10,7 +10,7 @@ export interface TestWorker {
   db: TestD1;
   queueSends: Array<{ jobId: string }>;
   get(path: string, init?: RequestInit): Promise<Response>;
-  postForm(path: string, fields: Record<string, string>): Promise<Response>;
+  postForm(path: string, fields: Record<string, string>, extraHeaders?: Record<string, string>): Promise<Response>;
   /** The same request without an admin session, for asserting the gate. */
   getAnonymous(path: string, init?: RequestInit): Promise<Response>;
 }
@@ -80,11 +80,11 @@ export function createTestWorker(overrides?: Partial<Env>): TestWorker {
     getAnonymous(path: string, init?: RequestInit): Promise<Response> {
       return app.fetch(new Request(new URL(path, env.APP_URL), init));
     },
-    async postForm(path: string, fields: Record<string, string>): Promise<Response> {
+    async postForm(path: string, fields: Record<string, string>, extraHeaders?: Record<string, string>): Promise<Response> {
       return app.fetch(
         new Request(new URL(path, env.APP_URL), await withAdmin({
           method: "POST",
-          headers: { "content-type": "application/x-www-form-urlencoded" },
+          headers: { "content-type": "application/x-www-form-urlencoded", ...extraHeaders },
           body: new URLSearchParams(fields).toString()
         }))
       );
