@@ -17,7 +17,7 @@ import { AnthropicEngagementClient } from "./engagement/anthropic.js";
 import { ResendClient } from "./engagement/resend.js";
 import { runDailyEngagement } from "./engagement/run.js";
 import { listDeployedApps, type DeployedApp } from "./deployed-apps/cloudflare.js";
-import type { Env, MessageBatch } from "./types.js";
+import type { D1Database, Env, MessageBatch } from "./types.js";
 
 const cookieName = "threads_oauth_state";
 /** Renew the Threads token once it is inside this much of its expiry. */
@@ -85,6 +85,42 @@ async function generateDraft(input: { topic: string; sourceUrl: string; audience
 function hostnameOf(rawUrl: string): string | null {
   try {
     return new URL(rawUrl).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+// Lets /drafts/save and /drafts/generate attach a tracking link the same way
+// /compose does, without the operator picking a product explicitly: a
+// draft's sourceUrl is joined to a product by hostname, same as the
+// DeployedApp<->Product join above.
+function matchProductByUrl(products: Product[], rawUrl: string): Product | undefined {
+  const host = hostnameOf(rawUrl);
+  if (!host) return undefined;
+  return products.find((p) => hostnameOf(p.url) === host);
+}
+
+// Best-effort: a draft must still save even if link creation fails (e.g. a
+// malformed product url), so this never throws - it just leaves the draft
+// unlinked, same outcome as today.
+async function attachTrackingLink(
+  db: D1Database,
+  sourceUrl: string,
+  appUrl: string
+): Promise<{ linkId: string; linkUrl: string } | null> {
+  if (!sourceUrl.trim()) return null;
+  const products = await new TrafficRepository(db).listProducts();
+  const product = matchProductByUrl(products, sourceUrl);
+  if (!product) return null;
+  try {
+    const link = await new LinkRepository(db).createLink({
+      productId: product.id,
+      destinationUrl: product.url,
+      utmSource: "threads",
+      utmMedium: "social",
+      utmCampaign: product.slug
+    });
+    return { linkId: link.id, linkUrl: `${appUrl.replace(/\/$/, "")}/r/${link.code}` };
   } catch {
     return null;
   }
@@ -957,7 +993,21 @@ export class WorkerApp {
 
     if (request.method === "POST" && path === "/drafts/save") {
       const input = await form(request);
-      const draft = await drafts.saveDraft({ id: input.get("id") || undefined, title: input.get("title") ?? "", prompt: input.get("prompt") ?? "", body: input.get("body") ?? "", hashtags: input.get("hashtags") ?? "", sourceUrl: input.get("sourceUrl") ?? "", audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "", status: (input.get("body") ?? "").trim() ? "ready" : "draft" });
+      const id = input.get("id") || undefined;
+      const existing = id ? await drafts.getDraft(id) : null;
+      const sourceUrl = input.get("sourceUrl") ?? "";
+      let body = input.get("body") ?? "";
+      let linkId: string | null | undefined;
+      // Only attach a link the first time this draft gets a sourceUrl match;
+      // an already-linked draft keeps its link on every later edit/save.
+      if (!existing?.linkId) {
+        const attached = await attachTrackingLink(this.env.DB, sourceUrl, this.env.APP_URL);
+        if (attached) {
+          linkId = attached.linkId;
+          body = `${body}\n\n${attached.linkUrl}`;
+        }
+      }
+      const draft = await drafts.saveDraft({ id, title: input.get("title") ?? "", prompt: input.get("prompt") ?? "", body, hashtags: input.get("hashtags") ?? "", sourceUrl, audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "", status: body.trim() ? "ready" : "draft", linkId });
       return redirect(`/drafts?draftId=${encodeURIComponent(draft.id)}&flash=Draft%20saved.`);
     }
     if (request.method === "POST" && path === "/drafts/generate") {
@@ -967,7 +1017,10 @@ export class WorkerApp {
         ? JSON.parse(jsonInput) as { topic?: string; sourceUrl?: string; audience?: string; tone?: string; notes?: string }
         : { topic: input.get("topic") ?? "", sourceUrl: input.get("sourceUrl") ?? "", audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "" };
       const result = await generateDraft({ topic: parsed.topic ?? "", sourceUrl: parsed.sourceUrl ?? "", audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "" }, await settings.getSettings(), this.env);
-      const draft = await drafts.saveDraft({ title: result.title, prompt: result.prompt, body: result.body, hashtags: result.hashtags, sourceUrl: parsed.sourceUrl ?? "", audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "", status: "ready", generationMode: result.generationMode, generationDetail: result.generationDetail });
+      const sourceUrl = parsed.sourceUrl ?? "";
+      const attached = await attachTrackingLink(this.env.DB, sourceUrl, this.env.APP_URL);
+      const body = attached ? `${result.body}\n\n${attached.linkUrl}` : result.body;
+      const draft = await drafts.saveDraft({ title: result.title, prompt: result.prompt, body, hashtags: result.hashtags, sourceUrl, audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "", status: "ready", generationMode: result.generationMode, generationDetail: result.generationDetail, linkId: attached?.linkId ?? null });
       return redirect(`/drafts?draftId=${encodeURIComponent(draft.id)}&flash=Draft%20generated.`);
     }
     const draftDelete = path.match(/^\/drafts\/([^/]+)\/delete$/);
