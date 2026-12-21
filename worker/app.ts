@@ -764,6 +764,14 @@ export class WorkerApp {
         })
       );
 
+      // Apps with real traffic data are what the operator actually came to look
+      // at; apps still showing "No metrics recorded" sink to the bottom instead
+      // of pushing live numbers below the fold. Array#sort is stable, so ties
+      // keep the apps' existing (most-recently-deployed) order.
+      const hasTraffic = (entry: (typeof products)[number]) =>
+        Object.values(entry.series).some((points) => points.some((p) => p.value !== null));
+      products.sort((a, b) => Number(hasTraffic(b)) - Number(hasTraffic(a)));
+
       return html(renderTrafficPage({ appName, products, days, loadError, flash: url.searchParams.get("flash") ?? undefined }));
     }
 
@@ -817,13 +825,13 @@ export class WorkerApp {
 
     if (request.method === "GET" && path === "/deployed-apps") {
       if (!this.env.CF_API_TOKEN || !this.env.CF_ACCOUNT_ID) {
-        return html(renderDeployedAppsPage({ appName, apps: [], loadError: "Cloudflare is not configured (CF_API_TOKEN/CF_ACCOUNT_ID missing)." }));
+        return html(renderDeployedAppsPage({ appName, apps: [], loadError: "Cloudflare is not configured (CF_API_TOKEN/CF_ACCOUNT_ID missing).", defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
       }
       try {
         const apps = await listDeployedApps({ accountId: this.env.CF_ACCOUNT_ID, apiToken: this.env.CF_API_TOKEN });
-        return html(renderDeployedAppsPage({ appName, apps, flash: url.searchParams.get("flash") ?? undefined }));
+        return html(renderDeployedAppsPage({ appName, apps, flash: url.searchParams.get("flash") ?? undefined, defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
       } catch (error) {
-        return html(renderDeployedAppsPage({ appName, apps: [], loadError: error instanceof Error ? error.message : String(error) }));
+        return html(renderDeployedAppsPage({ appName, apps: [], loadError: error instanceof Error ? error.message : String(error), defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
       }
     }
     const deployedAppDetail = path.match(/^\/deployed-apps\/([^/]+)$/);
@@ -832,7 +840,7 @@ export class WorkerApp {
       const apps = await listDeployedApps({ accountId: this.env.CF_ACCOUNT_ID, apiToken: this.env.CF_API_TOKEN }).catch(() => []);
       const app = apps.find((a) => a.id === decodeURIComponent(deployedAppDetail[1]));
       if (!app) return new Response("Not found", { status: 404 });
-      return html(renderDeployedAppDetailPage({ appName, app }));
+      return html(renderDeployedAppDetailPage({ appName, app, defaultTimeZone: this.env.DEFAULT_TIME_ZONE }));
     }
 
     if (request.method === "GET" && path === "/links") {

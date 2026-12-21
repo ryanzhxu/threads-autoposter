@@ -176,43 +176,41 @@ export function renderDashboardPage(input: {
     active: "/",
     appName: input.appName,
     body: `
-      <article class="card">
-        <h2>Needs approval</h2>
-        <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>
-        ${input.needsApproval.length === 0 ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
-        ${input.needsApproval
-          .map((draft) => {
-            const segments = splitThreadSegments(draft.body, "");
-            const topic = draft.hashtags.trim();
-            return `
-            <div style="padding:12px 0; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:12px; align-items:flex-start;">
-              <div>
-                <div style="display:flex; gap:8px; align-items:center;">
-                  <div style="width:32px; height:32px; border-radius:50%; background:#ccc;"></div>
-                  <div>
-                    <strong>${escapeHtml(input.accountHandle ? "@" + input.accountHandle : "@yourbrand")}</strong>
-                  </div>
-                </div>
-                ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
-                <p style="white-space: pre-wrap;">${linkifyBody(draft.body)}</p>
-                ${segments.length > 1 ? `<p class="muted">Posts as a ${segments.length}-part thread</p>` : ""}
-                ${topic
-                  ? `<p class="muted">Posts to topic: ${escapeHtml(topic)}</p>`
-                  : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
+      <h2>Needs approval</h2>
+      <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>
+      ${input.needsApproval.length === 0 ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
+      ${input.needsApproval
+        .map((draft) => {
+          const segments = splitThreadSegments(draft.body, "");
+          const topic = draft.hashtags.trim();
+          return `
+          <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
+              <div style="display:flex; gap:10px; align-items:center;">
+                <div style="width:40px; height:40px; border-radius:50%; background:#d9d9d9;"></div>
+                <strong>${escapeHtml(input.accountHandle ? "@" + input.accountHandle : "@yourbrand")}</strong>
               </div>
-              <div style="display:flex; flex-direction:column; gap:8px; align-items:flex-end;">
-                <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve">
-                  <button class="button" type="submit">Approve</button>
-                </form>
-                <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete">
-                  <button type="submit" style="background: none; border: none; padding: 0; color: var(--danger);" data-confirm="Reject and delete this draft?">Reject</button>
-                </form>
-                <a href="/drafts?draftId=${escapeHtml(draft.id)}" style="color: var(--muted); text-decoration: none;">Edit</a>
-              </div>
-            </div>`;
-          })
-          .join("")}
-      </article>
+              <span style="color:#8e8e8e; font-size:18px;" aria-hidden="true">⋯</span>
+            </div>
+            ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
+            <p style="white-space: pre-wrap; margin:0;">${linkifyBody(draft.body)}</p>
+            ${segments.length > 1 ? `<p class="muted" style="margin:0;">Posts as a ${segments.length}-part thread</p>` : ""}
+            ${topic
+              ? `<p class="muted" style="margin:0;">Posts to topic: ${escapeHtml(topic)}</p>`
+              : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
+            <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
+            <div style="display:flex; gap:14px; align-items:center;">
+              <form method="post" action="/drafts/${escapeHtml(draft.id)}/approve" style="margin:0;">
+                <button class="button" type="submit">Approve</button>
+              </form>
+              <a href="/drafts?draftId=${escapeHtml(draft.id)}" style="color: var(--muted); text-decoration: none;">Edit</a>
+              <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete" style="margin:0;">
+                <button type="submit" style="background: none; border: none; padding: 0; color: var(--danger);" data-confirm="Reject and delete this draft?">Reject</button>
+              </form>
+            </div>
+          </article>`;
+        })
+        .join("")}
 
       <section class="grid two" style="margin-top:18px;">
         <article class="card">

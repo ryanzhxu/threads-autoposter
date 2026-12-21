@@ -92,5 +92,12 @@ export async function listDeployedApps(options: {
     };
   });
 
-  return [...workerApps, ...pagesApps].sort((a, b) => a.name.localeCompare(b.name));
+  // Most recently deployed first; an app with no deploy timestamp sorts last
+  // rather than floating to the top ahead of apps that actually shipped something.
+  return [...workerApps, ...pagesApps].sort((a, b) => {
+    if (a.lastDeployAt === null && b.lastDeployAt === null) return 0;
+    if (a.lastDeployAt === null) return 1;
+    if (b.lastDeployAt === null) return -1;
+    return b.lastDeployAt.localeCompare(a.lastDeployAt);
+  });
 }

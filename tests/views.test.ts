@@ -140,6 +140,38 @@ describe("needs approval preview card", () => {
     expect(html).toContain('action="/drafts/d1/delete"');
   });
 
+  it("renders each draft as its own bordered card, matching the approved mockup's per-post cards", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      needsApproval: [draftFixture({ id: "d1" }), draftFixture({ id: "d2" })]
+    });
+    const needsApprovalSection = html.slice(html.indexOf("<h2>Needs approval</h2>"), html.indexOf('<section class="grid two"'));
+    expect(needsApprovalSection.match(/<article class="card"/g) ?? []).toHaveLength(2);
+  });
+
+  it("uses a 40px avatar matching the mockup, not the old 32px placeholder", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).toContain("width:40px; height:40px; border-radius:50%; background:#d9d9d9;");
+    expect(html).not.toContain("width:32px");
+  });
+
+  it("shows the more-options glyph in the header, matching a real Threads post", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).toContain("⋯");
+  });
+
+  it("puts a divider above a horizontal Approve/Edit/Reject row, not a floated action column", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const divider = html.indexOf("border-top:1px solid var(--line)");
+    const approve = html.indexOf(">Approve<");
+    const edit = html.indexOf(">Edit<");
+    const reject = html.indexOf(">Reject<");
+    expect(divider).toBeGreaterThan(-1);
+    expect(divider).toBeLessThan(approve);
+    expect(approve).toBeLessThan(edit);
+    expect(edit).toBeLessThan(reject);
+  });
+
   it("styles Edit as plain muted text, not a pill button, matching the approved mockup", () => {
     const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
     expect(html).toContain('<a href="/drafts?draftId=d1" style="color: var(--muted); text-decoration: none;">Edit</a>');
