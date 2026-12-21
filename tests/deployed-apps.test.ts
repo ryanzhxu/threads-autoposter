@@ -12,17 +12,27 @@ function fakeFetch(bodies: Record<string, unknown>): FetchLike {
 }
 
 describe("listDeployedApps", () => {
-  it("maps Workers scripts and Pages projects into one sorted list", async () => {
+  it("maps Workers scripts and Pages projects into one list, most recently deployed first", async () => {
     const fetchImpl = fakeFetch({
       workers: { success: true, result: [{ id: "my-worker", modified_on: "2026-12-01T00:00:00Z" }] },
       pages: { success: true, result: [{ name: "my-pages", domains: ["my-pages.pages.dev", "example.com"], latest_deployment: { latest_stage: { status: "success" }, modified_on: "2026-12-02T00:00:00Z" } }] }
     });
     const apps = await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
     expect(apps).toHaveLength(2);
+    expect(apps.map((a) => a.name)).toEqual(["my-pages", "my-worker"]);
     const worker = apps.find((a) => a.kind === "worker");
     expect(worker).toMatchObject({ name: "my-worker", status: "live", url: null });
     const pages = apps.find((a) => a.kind === "pages");
     expect(pages).toMatchObject({ name: "my-pages", status: "live", url: "https://example.com" });
+  });
+
+  it("sorts an app with no deploy timestamp last, instead of ahead of apps that have one", async () => {
+    const fetchImpl = fakeFetch({
+      workers: { success: true, result: [{ id: "never-deployed" }, { id: "older", modified_on: "2026-11-01T00:00:00Z" }] },
+      pages: { success: true, result: [{ name: "newest", domains: ["newest.pages.dev"], latest_deployment: { latest_stage: { status: "success" }, modified_on: "2026-12-10T00:00:00Z" } }] }
+    });
+    const apps = await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
+    expect(apps.map((a) => a.name)).toEqual(["newest", "older", "never-deployed"]);
   });
 
   it("maps a Pages project still building to status building, and a failed one to failed", async () => {
@@ -46,20 +56,29 @@ describe("listDeployedApps", () => {
 
 describe("Deployed Apps views", () => {
   it("shows a load-error state distinctly from an empty list", () => {
-    const errorHtml = renderDeployedAppsPage({ apps: [], loadError: "Cloudflare request failed: bad token" });
+    const errorHtml = renderDeployedAppsPage({ apps: [], loadError: "Cloudflare request failed: bad token", defaultTimeZone: "UTC" });
     expect(errorHtml).toMatch(/couldn.t load|failed/i);
-    const emptyHtml = renderDeployedAppsPage({ apps: [] });
+    const emptyHtml = renderDeployedAppsPage({ apps: [], defaultTimeZone: "UTC" });
     expect(emptyHtml).not.toMatch(/couldn.t load|failed/i);
   });
 
   it("lists each app with its source and status", () => {
-    const html = renderDeployedAppsPage({ apps: [{ id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }] });
+    const html = renderDeployedAppsPage({ apps: [{ id: "worker:my-worker", name: "my-worker", kind: "worker", url: null, status: "live", lastDeployAt: null }], defaultTimeZone: "UTC" });
     expect(html).toContain("my-worker");
     expect(html).toMatch(/Cloudflare Worker/);
   });
 
+  it("formats last deploy in the app's configured local time zone, not UTC", () => {
+    const app = { id: "pages:playorbit", name: "playorbit", kind: "pages" as const, url: "https://quirky.gg", status: "live" as const, lastDeployAt: "2025-12-18T20:00:00Z" };
+    const utcHtml = renderDeployedAppsPage({ apps: [app], defaultTimeZone: "UTC" });
+    const localHtml = renderDeployedAppsPage({ apps: [app], defaultTimeZone: "America/Vancouver" });
+    expect(utcHtml).toContain("2025-12-18 20:00");
+    expect(localHtml).toContain("2025-12-18 12:00");
+    expect(localHtml).not.toContain("2025-12-18 20:00");
+  });
+
   it("detail page renders the app's fields", () => {
-    const html = renderDeployedAppDetailPage({ app: { id: "pages:playorbit", name: "playorbit", kind: "pages", url: "https://quirky.gg", status: "live", lastDeployAt: "2026-12-18T00:00:00Z" } });
+    const html = renderDeployedAppDetailPage({ app: { id: "pages:playorbit", name: "playorbit", kind: "pages", url: "https://quirky.gg", status: "live", lastDeployAt: "2026-12-18T00:00:00Z" }, defaultTimeZone: "UTC" });
     expect(html).toContain("playorbit");
     expect(html).toContain("quirky.gg");
   });

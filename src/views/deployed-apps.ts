@@ -2,13 +2,11 @@ import type { DeployedApp } from "../../worker/deployed-apps/cloudflare.js";
 import { formatDateTime } from "../lib/time.js";
 import { escapeHtml, renderPage } from "./render.js";
 
-// Cloudflare's own timestamps (modified_on) are already UTC ISO strings, and this
-// page has no per-schedule time zone of its own to format them in, unlike
-// scheduled-history's formatDateTime(schedule.nextRunAt, schedule.timeZone).
-const DISPLAY_TIME_ZONE = "UTC";
-
-function lastDeployCell(lastDeployAt: string | null): string {
-  return lastDeployAt ? escapeHtml(formatDateTime(lastDeployAt, DISPLAY_TIME_ZONE)) : "—";
+// Cloudflare's own timestamps (modified_on) are UTC ISO strings; this page has
+// no per-schedule time zone of its own, so it formats into the app's
+// DEFAULT_TIME_ZONE instead, the same source scheduled-history falls back to.
+function lastDeployCell(lastDeployAt: string | null, timeZone: string): string {
+  return lastDeployAt ? escapeHtml(formatDateTime(lastDeployAt, timeZone)) : "—";
 }
 
 function sourcePill(kind: DeployedApp["kind"]): string {
@@ -25,6 +23,7 @@ export function renderDeployedAppsPage(input: {
   loadError?: string;
   appName?: string;
   flash?: string;
+  defaultTimeZone: string;
 }): string {
   const body = input.loadError
     ? `
@@ -52,7 +51,7 @@ export function renderDeployedAppsPage(input: {
                         <td><a href="/deployed-apps/${encodeURIComponent(app.id)}">${escapeHtml(app.name)}</a></td>
                         <td>${sourcePill(app.kind)}</td>
                         <td>${statusPill(app.status)}</td>
-                        <td class="mono">${lastDeployCell(app.lastDeployAt)}</td>
+                        <td class="mono">${lastDeployCell(app.lastDeployAt, input.defaultTimeZone)}</td>
                       </tr>
                     `
                   )
@@ -76,6 +75,7 @@ export function renderDeployedAppDetailPage(input: {
   app: DeployedApp;
   appName?: string;
   flash?: string;
+  defaultTimeZone: string;
 }): string {
   const app = input.app;
   return renderPage({
@@ -90,7 +90,7 @@ export function renderDeployedAppDetailPage(input: {
         <p><strong>Source:</strong> ${sourcePill(app.kind)}</p>
         <p><strong>Status:</strong> ${statusPill(app.status)}</p>
         <p><strong>URL:</strong> ${app.url ? `<a href="${escapeHtml(app.url)}" target="_blank" rel="noreferrer">${escapeHtml(app.url)}</a>` : "—"}</p>
-        <p><strong>Last deploy:</strong> <span class="mono">${lastDeployCell(app.lastDeployAt)}</span></p>
+        <p><strong>Last deploy:</strong> <span class="mono">${lastDeployCell(app.lastDeployAt, input.defaultTimeZone)}</span></p>
       </article>
     `
   });

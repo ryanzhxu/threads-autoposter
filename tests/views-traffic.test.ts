@@ -135,6 +135,47 @@ describe("GET /traffic", () => {
     }
   });
 
+  it("puts an app with real traffic ahead of one with none, even though the traffic-less app deployed more recently", async () => {
+    const { createTestWorker } = await import("./helpers/worker.js");
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const requestUrl = String(input);
+      if (requestUrl.includes("/workers/scripts")) {
+        return new Response(JSON.stringify({ success: true, result: [] }));
+      }
+      if (requestUrl.includes("/pages/projects")) {
+        return new Response(JSON.stringify({
+          success: true,
+          result: [
+            // Deployed most recently, so it would sort first by deploy time
+            // alone - but it has no traffic, so it should not lead the page.
+            {
+              name: "courtlyapp",
+              domains: ["courtlyapp.pages.dev", "courtly.ryanxu.dev"],
+              latest_deployment: { latest_stage: { status: "success" }, modified_on: "2026-12-15T00:00:00Z" }
+            },
+            {
+              name: "playorbit",
+              domains: ["playorbit.pages.dev", "www.quirky.gg"],
+              latest_deployment: { latest_stage: { status: "success" }, modified_on: "2026-12-01T00:00:00Z" }
+            }
+          ]
+        }));
+      }
+      throw new Error(`unexpected fetch: ${requestUrl}`);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const w = createTestWorker({ CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct1" });
+      const today = new Date().toISOString().slice(0, 10);
+      await new TrafficRepository(w.db).upsertDaily("prod_quirky", [{ date: today, metric: "pageviews", value: 42, source: "cloudflare_zone" }]);
+
+      const html = await (await w.get("/traffic")).text();
+      expect(html.indexOf("playorbit")).toBeLessThan(html.indexOf("courtlyapp"));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   // I3: a Cloudflare failure (or missing config) must surface as a visible
   // error, not silently render an empty apps list.
   describe("surfaces a load error instead of an empty apps list", () => {
