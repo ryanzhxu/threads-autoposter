@@ -56,7 +56,7 @@ export function createTestWorker(overrides?: Partial<Env>): TestWorker {
       }
     },
     ASSETS: { fetch: async () => new Response("stub asset", { status: 200 }) },
-    APP_NAME: "Flywheel",
+    APP_NAME: "flyWheel",
     APP_URL: "https://flywheel.test",
     DEFAULT_TIME_ZONE: "America/Vancouver",
     DRY_RUN_MODE: "true",

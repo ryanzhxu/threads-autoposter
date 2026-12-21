@@ -34,7 +34,8 @@ const emptyDashboard = {
   jobs: [],
   dryRunMode: true,
   isConnected: false,
-  needsApproval: [],
+  needsApprovalGroups: [],
+  needsApprovalUnassigned: [],
   blockedDraftIds: [],
   upcoming: [],
   recent: [],
@@ -43,9 +44,9 @@ const emptyDashboard = {
 };
 
 describe("app shell", () => {
-  it("names the app Flywheel by default", () => {
+  it("names the app flyWheel by default", () => {
     const html = renderPage({ title: "Overview", body: "", active: "/" });
-    expect(html).toContain("Flywheel");
+    expect(html).toContain("flyWheel");
     expect(html).not.toContain("Threads Autoposter");
   });
 
@@ -154,20 +155,20 @@ describe("needs approval preview card", () => {
     const longBody = "x".repeat(300);
     const html = renderDashboardPage({
       ...emptyDashboard,
-      needsApproval: [draftFixture({ body: longBody })]
+      needsApprovalUnassigned: [draftFixture({ body: longBody })]
     });
     expect(html).toContain(longBody);
   });
 
   it("shows a single topic tag inline next to the handle, link-blue like a real Threads topic tag, not hashtag chips", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "mytopic" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ hashtags: "mytopic" })] });
     expect(html).toContain('<span style="color:#0095f6; font-weight:600;">mytopic</span>');
     expect(html).toContain("›");
     expect(html).not.toContain("Posts to topic:");
   });
 
   it("warns and does not show a topic tag when hashtags is blank", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ hashtags: "" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ hashtags: "" })] });
     expect(html).toMatch(/topic tag/i);
     expect(html).not.toContain("#0095f6");
     expect(html).not.toContain("›");
@@ -175,37 +176,37 @@ describe("needs approval preview card", () => {
 
   it("shows an N-part thread note using real publish segmentation, not draft.hashtags", () => {
     const longBody = Array.from({ length: 5 }, () => "x".repeat(200)).join("\n\n");
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ body: longBody, hashtags: "mytopic" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ body: longBody, hashtags: "mytopic" })] });
     expect(html).toMatch(/part thread/i);
   });
 
   it("has a Reject action that posts to the existing delete route", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     expect(html).toContain('action="/drafts/d1/delete"');
   });
 
   it("renders each draft as its own bordered card, matching the approved mockup's per-post cards", () => {
     const html = renderDashboardPage({
       ...emptyDashboard,
-      needsApproval: [draftFixture({ id: "d1" }), draftFixture({ id: "d2" })]
+      needsApprovalUnassigned: [draftFixture({ id: "d1" }), draftFixture({ id: "d2" })]
     });
     const needsApprovalSection = html.slice(html.indexOf("<h2>Needs approval</h2>"), html.indexOf('<section class="grid two"'));
     expect(needsApprovalSection.match(/<article class="card"/g) ?? []).toHaveLength(2);
   });
 
   it("uses a 40px avatar matching the mockup, not the old 32px placeholder", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     expect(html).toContain("width:40px; height:40px; border-radius:50%; background:#d9d9d9;");
     expect(html).not.toContain("width:32px");
   });
 
   it("shows the more-options glyph in the header, matching a real Threads post", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     expect(html).toContain("⋯");
   });
 
   it("puts a divider above a horizontal Approve/Edit/Reject row, not a floated action column", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     const divider = html.indexOf("border-top:1px solid var(--line)");
     const approve = html.indexOf(">Approve<");
     const edit = html.indexOf(">Edit<");
@@ -217,12 +218,12 @@ describe("needs approval preview card", () => {
   });
 
   it("styles Edit as a real button, consistent with Approve and Reject", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     expect(html).toContain('<a class="button secondary" href="/drafts?draftId=d1">Edit</a>');
   });
 
   it("styles Reject as a real danger button, not plain text", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     expect(html).toContain('<button class="danger" type="submit" data-confirm="Reject and delete this draft?">Reject</button>');
   });
 
@@ -230,26 +231,26 @@ describe("needs approval preview card", () => {
     const html = renderDashboardPage({
       ...emptyDashboard,
       accountHandle: "realuser",
-      needsApproval: [draftFixture({ id: "d1" })]
+      needsApprovalUnassigned: [draftFixture({ id: "d1" })]
     });
     expect(html).toContain("@realuser");
     expect(html).not.toContain("@yourbrand");
   });
 
   it("falls back to the placeholder handle when no account is connected yet", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     expect(html).toContain("@yourbrand");
   });
 
   it("drops the 'Preview · not yet posted' label entirely, matching a real Threads post header", () => {
-    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    const html = renderDashboardPage({ ...emptyDashboard, needsApprovalUnassigned: [draftFixture({ id: "d1" })] });
     expect(html).not.toContain("Preview · not yet posted");
   });
 
   it("auto-links a bare domain in the body, matching how Threads renders a published post", () => {
     const html = renderDashboardPage({
       ...emptyDashboard,
-      needsApproval: [draftFixture({ body: "Check it out: playorbit.pages.dev/apps/cosmic today" })]
+      needsApprovalUnassigned: [draftFixture({ body: "Check it out: playorbit.pages.dev/apps/cosmic today" })]
     });
     expect(html).toContain('<a href="https://playorbit.pages.dev/apps/cosmic" target="_blank" rel="noreferrer">playorbit.pages.dev/apps/cosmic</a>');
   });
@@ -257,7 +258,7 @@ describe("needs approval preview card", () => {
   it("does not linkify plain decimals or initials", () => {
     const html = renderDashboardPage({
       ...emptyDashboard,
-      needsApproval: [draftFixture({ body: "Rated 4.5 stars, e.g. a great app" })]
+      needsApprovalUnassigned: [draftFixture({ body: "Rated 4.5 stars, e.g. a great app" })]
     });
     expect(html).not.toMatch(/<a[^>]*>4\.5<\/a>/);
     expect(html).not.toMatch(/<a[^>]*>e\.g\.?<\/a>/);

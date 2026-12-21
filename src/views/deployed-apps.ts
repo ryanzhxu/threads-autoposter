@@ -111,7 +111,7 @@ export function renderDeployedAppsPage(input: {
       </article>
     `
     : `
-      <article class="card">
+      <article class="card" style="margin-bottom:18px;">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <h2>Deployed apps</h2>
           <a href="/deployed-apps">Rescan</a>

@@ -16,7 +16,7 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "APP_NAME": "Flywheel",
+    "APP_NAME": "flyWheel",
     "APP_URL": "https://ad.ryanxu.dev",
     "DEFAULT_TIME_ZONE": "America/Vancouver",
     "DRY_RUN_MODE": "true",
