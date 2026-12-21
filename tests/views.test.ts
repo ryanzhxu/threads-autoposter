@@ -140,9 +140,36 @@ describe("needs approval preview card", () => {
     expect(html).toContain('action="/drafts/d1/delete"');
   });
 
-  it("styles Edit as a button, consistent with Approve and Reject", () => {
+  it("styles Edit as plain muted text, not a pill button, matching the approved mockup", () => {
     const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
-    expect(html).toContain('<a class="button secondary" href="/drafts?draftId=d1">Edit</a>');
+    expect(html).toContain('<a href="/drafts?draftId=d1" style="color: var(--muted); text-decoration: none;">Edit</a>');
+    expect(html).not.toContain('class="button secondary" href="/drafts?draftId=d1"');
+  });
+
+  it("styles Reject as plain danger-colored text, not a pill button, matching the approved mockup", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).toContain('style="background: none; border: none; padding: 0; color: var(--danger);"');
+    expect(html).not.toMatch(/<button class="secondary"[^>]*>Reject/);
+  });
+
+  it("shows the real connected Threads handle instead of the placeholder", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      accountHandle: "realuser",
+      needsApproval: [draftFixture({ id: "d1" })]
+    });
+    expect(html).toContain("@realuser");
+    expect(html).not.toContain("@yourbrand");
+  });
+
+  it("falls back to the placeholder handle when no account is connected yet", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).toContain("@yourbrand");
+  });
+
+  it("drops the 'Preview · not yet posted' label entirely, matching a real Threads post header", () => {
+    const html = renderDashboardPage({ ...emptyDashboard, needsApproval: [draftFixture({ id: "d1" })] });
+    expect(html).not.toContain("Preview · not yet posted");
   });
 
   it("auto-links a bare domain in the body, matching how Threads renders a published post", () => {

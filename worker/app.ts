@@ -652,6 +652,7 @@ export class WorkerApp {
         jobs: recentJobs,
         dryRunMode: currentSettings.dryRunMode,
         isConnected: Boolean(threadsConnection?.accessToken),
+        accountHandle: threadsConnection?.accountName || null,
         needsApproval,
         blockedDraftIds,
         upcoming: allSchedules.filter((s) => s.isActive).slice(0, 5),

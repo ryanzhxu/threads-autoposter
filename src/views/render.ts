@@ -169,6 +169,7 @@ export function renderDashboardPage(input: {
   upcoming: ScheduleWithDraft[];
   recent: Array<{ job: PublishJob; clicks: number | null }>;
   appName?: string;
+  accountHandle?: string | null;
 }): string {
   return renderPage({
     title: "Needs approval",
@@ -189,8 +190,7 @@ export function renderDashboardPage(input: {
                 <div style="display:flex; gap:8px; align-items:center;">
                   <div style="width:32px; height:32px; border-radius:50%; background:#ccc;"></div>
                   <div>
-                    <strong>@yourbrand</strong>
-                    <p class="muted">Preview · not yet posted</p>
+                    <strong>${escapeHtml(input.accountHandle ? "@" + input.accountHandle : "@yourbrand")}</strong>
                   </div>
                 </div>
                 ${input.blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
@@ -205,9 +205,9 @@ export function renderDashboardPage(input: {
                   <button class="button" type="submit">Approve</button>
                 </form>
                 <form method="post" action="/drafts/${escapeHtml(draft.id)}/delete">
-                  <button class="secondary" data-confirm="Reject and delete this draft?">Reject</button>
+                  <button type="submit" style="background: none; border: none; padding: 0; color: var(--danger);" data-confirm="Reject and delete this draft?">Reject</button>
                 </form>
-                <a class="button secondary" href="/drafts?draftId=${escapeHtml(draft.id)}">Edit</a>
+                <a href="/drafts?draftId=${escapeHtml(draft.id)}" style="color: var(--muted); text-decoration: none;">Edit</a>
               </div>
             </div>`;
           })
