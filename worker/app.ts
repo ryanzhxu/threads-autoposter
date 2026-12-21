@@ -653,6 +653,7 @@ export class WorkerApp {
         dryRunMode: currentSettings.dryRunMode,
         isConnected: Boolean(threadsConnection?.accessToken),
         accountHandle: threadsConnection?.accountName || null,
+        defaultTimeZone: this.env.DEFAULT_TIME_ZONE,
         needsApproval,
         blockedDraftIds,
         upcoming: allSchedules.filter((s) => s.isActive).slice(0, 5),
@@ -772,7 +773,7 @@ export class WorkerApp {
         Object.values(entry.series).some((points) => points.some((p) => p.value !== null));
       products.sort((a, b) => Number(hasTraffic(b)) - Number(hasTraffic(a)));
 
-      return html(renderTrafficPage({ appName, products, days, loadError, flash: url.searchParams.get("flash") ?? undefined }));
+      return html(renderTrafficPage({ appName, products, days, loadError, defaultTimeZone: this.env.DEFAULT_TIME_ZONE, flash: url.searchParams.get("flash") ?? undefined }));
     }
 
     if (request.method === "GET" && path === "/products") {

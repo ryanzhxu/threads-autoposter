@@ -112,7 +112,7 @@ export function renderScheduledHistoryPage(input: {
                   <tr>
                     <td>${escapeHtml(job.mode)}</td>
                     <td>${statusPill(job.status)}</td>
-                    <td class="mono">${escapeHtml(job.createdAt)}</td>
+                    <td class="mono">${escapeHtml(formatDateTime(job.createdAt, input.defaultTimeZone))}</td>
                     <td>
                       ${job.publishedUrl ? `<a href="${escapeHtml(job.publishedUrl)}" target="_blank" rel="noreferrer">Open post</a>` : ""}
                       ${job.providerPostId ? `<div class="mono">${escapeHtml(job.providerPostId)}</div>` : ""}

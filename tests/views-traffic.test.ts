@@ -210,6 +210,7 @@ describe("GET /traffic", () => {
 describe("renderTrafficPage", () => {
   const base = {
     days: 30,
+    defaultTimeZone: "UTC",
     products: [{ product, series: { pageviews: series, plays: [] }, sources: [healthySource] }]
   };
 
@@ -238,13 +239,13 @@ describe("renderTrafficPage", () => {
   });
 
   it("tells the operator when no product has any source yet", () => {
-    const html = renderTrafficPage({ days: 30, products: [{ product, series: {}, sources: [] }] });
+    const html = renderTrafficPage({ days: 30, defaultTimeZone: "UTC", products: [{ product, series: {}, sources: [] }] });
     expect(html).toMatch(/no traffic source/i);
   });
 
   it("escapes a hostile product name", () => {
     const hostile = { ...product, name: '<img src=x onerror=alert(1)>' };
-    const html = renderTrafficPage({ days: 30, products: [{ product: hostile, series: {}, sources: [] }] });
+    const html = renderTrafficPage({ days: 30, defaultTimeZone: "UTC", products: [{ product: hostile, series: {}, sources: [] }] });
     // The payload must land as inert text: tag delimiters escaped, no live element.
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
@@ -252,7 +253,7 @@ describe("renderTrafficPage", () => {
 
   it("escapes a hostile source error", () => {
     const hostileSource: TrafficSource = { ...healthySource, id: "src_hostile", lastError: '<img src=x onerror=alert(1)>' };
-    const html = renderTrafficPage({ days: 30, products: [{ product, series: {}, sources: [hostileSource] }] });
+    const html = renderTrafficPage({ days: 30, defaultTimeZone: "UTC", products: [{ product, series: {}, sources: [hostileSource] }] });
     // last_error comes from an upstream API response and is untrusted, same as the product name.
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
@@ -260,14 +261,14 @@ describe("renderTrafficPage", () => {
 
   it("neutralizes a javascript: product url instead of making it a live link", () => {
     const hostile = { ...product, url: "javascript:alert(1)" };
-    const html = renderTrafficPage({ days: 30, products: [{ product: hostile, series: {}, sources: [] }] });
+    const html = renderTrafficPage({ days: 30, defaultTimeZone: "UTC", products: [{ product: hostile, series: {}, sources: [] }] });
     expect(html).toContain('href="#"');
     expect(html).not.toContain("href=\"javascript:");
   });
 
   it("neutralizes a data: product url instead of making it a live link", () => {
     const hostile = { ...product, url: "data:text/html,<script>alert(1)</script>" };
-    const html = renderTrafficPage({ days: 30, products: [{ product: hostile, series: {}, sources: [] }] });
+    const html = renderTrafficPage({ days: 30, defaultTimeZone: "UTC", products: [{ product: hostile, series: {}, sources: [] }] });
     expect(html).toContain('href="#"');
   });
 

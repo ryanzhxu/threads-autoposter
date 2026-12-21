@@ -66,11 +66,23 @@ export function computeNextRun(input: NextRunInput): string {
 }
 
 export function formatDateTime(value: string | null, timeZone: string): string {
-  if (!value) {
+  if (!value || !dayjs(value).isValid()) {
     return "Not set";
   }
 
-  return dayjs(value).tz(timeZone).format("YYYY-MM-DD HH:mm z");
+  // dayjs' own lowercase "z" format token doesn't resolve to a real zone
+  // abbreviation here (it prints the literal letter "z", which reads like a
+  // Zulu/UTC marker and makes a correctly-converted local time look like it
+  // wasn't converted at all) - Intl's timeZoneName: "short" gives the real
+  // abbreviation (e.g. "PST"/"PDT"), so that's appended instead. Intl throws
+  // on an invalid date (unlike dayjs, which just prints "Invalid Date"), but
+  // the isValid() check above already means we never reach it with one.
+  const date = dayjs(value).toDate();
+  const abbreviation = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" })
+    .formatToParts(date)
+    .find((part) => part.type === "timeZoneName")?.value;
+
+  return `${dayjs(value).tz(timeZone).format("YYYY-MM-DD HH:mm")}${abbreviation ? ` ${abbreviation}` : ""}`;
 }
 
 export function localDateString(value: string, timeZone: string): string {
