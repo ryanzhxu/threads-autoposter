@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeNextRun, formatDateTime } from "../src/lib/time.js";
+import { computeNextRun, formatDateTime, relativeTimeLabel } from "../src/lib/time.js";
 
 describe("computeNextRun", () => {
   it("keeps one-time schedules intact", () => {
@@ -34,5 +34,19 @@ describe("formatDateTime", () => {
   it("returns 'Not set' for a null or unparseable value instead of throwing", () => {
     expect(formatDateTime(null, "UTC")).toBe("Not set");
     expect(formatDateTime("t", "UTC")).toBe("Not set");
+  });
+});
+
+describe("relativeTimeLabel", () => {
+  it("gives a short relative label for display and the full local datetime for a hover title", () => {
+    const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+    const { short, full } = relativeTimeLabel(threeHoursAgo, "UTC");
+    expect(short).toMatch(/3 hours ago/);
+    expect(full).toBe(formatDateTime(threeHoursAgo, "UTC"));
+  });
+
+  it("falls back to 'Not set' for both fields on a null or unparseable value", () => {
+    expect(relativeTimeLabel(null, "UTC")).toEqual({ short: "Not set", full: "Not set" });
+    expect(relativeTimeLabel("t", "UTC")).toEqual({ short: "Not set", full: "Not set" });
   });
 });

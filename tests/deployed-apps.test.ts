@@ -48,6 +48,23 @@ describe("listDeployedApps", () => {
     expect(apps.find((a) => a.name === "my-api")?.url).toBe("https://api.ryanxu.dev");
   });
 
+  // Real production bug: a worker with two bound Custom Domains (a public
+  // site plus its own "admin." subdomain) had its url silently resolve to
+  // whichever the API happened to list last, which was the admin one.
+  it("picks the shallower, shorter hostname when a worker has more than one Custom Domain bound", async () => {
+    const fetchImpl = fakeFetch({
+      workers: { success: true, result: [{ id: "farewatch", modified_on: "2026-12-16T00:00:00Z" }] },
+      pages: { success: true, result: [] },
+      domains: { success: true, result: [
+        { hostname: "farewatch.ryanxu.dev", service: "farewatch" },
+        { hostname: "admin.farewatch.ryanxu.dev", service: "farewatch" }
+      ] },
+      subdomain: { success: true, result: { subdomain: "rxlab" } }
+    });
+    const apps = await listDeployedApps({ accountId: "acct1", apiToken: "tok", fetchImpl });
+    expect(apps.find((a) => a.name === "farewatch")?.url).toBe("https://farewatch.ryanxu.dev");
+  });
+
   it("falls back to the workers.dev url when a worker has no custom domain bound", async () => {
     const fetchImpl = fakeFetch({
       workers: { success: true, result: [{ id: "my-worker", modified_on: "2026-12-01T00:00:00Z" }] },
@@ -111,7 +128,7 @@ describe("Deployed Apps views", () => {
     });
     expect(html).toContain("<strong>Courtly</strong>");
     expect(html).toContain('<a class="button" href="https://courtly.ryanxu.dev/" target="_blank" rel="noreferrer">Visit Courtly ↗</a>');
-    expect(html).toContain("Pages · courtlyapp");
+    expect(html).toContain("Pages · courtly.ryanxu.dev");
     expect(html).toContain("Worker · courtly-api");
   });
 
@@ -241,9 +258,42 @@ describe("Deployed Apps routes", () => {
       const w = createTestWorker({ CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct1" });
       const html = await (await w.get("/deployed-apps")).text();
       expect(html).toContain("<strong>Courtly</strong>");
-      expect(html).toContain("Pages · courtlyapp");
+      expect(html).toContain("Pages · courtly.ryanxu.dev");
       const ungroupedSection = html.slice(html.indexOf("Not yet linked to a project"));
       expect(ungroupedSection).toContain("threads-autoposter");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Real production case: FinanceWeb's API (finance-api) lives on
+  // api.stock.ryanxu.dev, a subdomain of the Pages frontend's own
+  // stock.ryanxu.dev - the two are one project, not two, so an exact
+  // hostname match alone would wrongly leave the API ungrouped.
+  it("groups a worker whose hostname is a subdomain of a registered product's hostname under that same project", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const requestUrl = String(input);
+      if (requestUrl.includes("/workers/scripts")) {
+        return new Response(JSON.stringify({ success: true, result: [{ id: "widgets-api", modified_on: "2026-12-01T00:00:00Z" }] }));
+      }
+      if (requestUrl.includes("/pages/projects")) return new Response(JSON.stringify({ success: true, result: [] }));
+      if (requestUrl.includes("/workers/domains")) {
+        return new Response(JSON.stringify({ success: true, result: [{ hostname: "api.widgets.example.com", service: "widgets-api" }] }));
+      }
+      if (requestUrl.includes("/workers/subdomain")) return new Response(JSON.stringify({ success: true, result: {} }));
+      throw new Error(`unexpected fetch: ${requestUrl}`);
+    });
+    vi.stubGlobal("fetch", fetchImpl);
+    try {
+      const { createTestWorker } = await import("./helpers/worker.js");
+      const w = createTestWorker({ CF_API_TOKEN: "tok", CF_ACCOUNT_ID: "acct1" });
+      w.db.exec(
+        `INSERT INTO products (id, slug, name, url, status, created_at, updated_at) VALUES ('prod_widgets','widgets','Widgets','https://widgets.example.com','active','t','t')`
+      );
+      const html = await (await w.get("/deployed-apps")).text();
+      expect(html).toContain("<strong>Widgets</strong>");
+      expect(html).toContain("Worker · api.widgets.example.com");
+      expect(html).not.toContain("Not yet linked to a project");
     } finally {
       vi.unstubAllGlobals();
     }

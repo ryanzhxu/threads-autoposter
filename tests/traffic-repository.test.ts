@@ -16,7 +16,10 @@ beforeEach(() => {
 describe("TrafficRepository", () => {
   it("lists the seeded product", async () => {
     const products = await repo.listProducts();
-    expect(products.map((p) => p.slug)).toEqual(["courtly", "neonkeep", "quirky", "vancouverbusmap"]);
+    expect(products.map((p) => p.slug)).toEqual([
+      "bubblewaffle", "clinic", "courtly", "farewatch", "fillpdf", "financeweb",
+      "neonkeep", "pass10x", "personalsite", "positionlens", "quirky", "vancouverbusmap"
+    ]);
     const quirkyProduct = products.find((p) => p.slug === "quirky");
     expect(quirkyProduct?.name).toBe("Quirky");
   });

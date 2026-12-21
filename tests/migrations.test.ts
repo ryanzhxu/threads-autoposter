@@ -360,4 +360,33 @@ describe("migrations", () => {
     applyAllMigrations(db);
     expect(() => applyAllMigrations(db)).not.toThrow();
   });
+
+  // Registered after a live Cloudflare account scan found these real deployed
+  // projects missing from the products table entirely - that gap, not a
+  // matching bug, was why they showed up as "not yet linked to a project."
+  it("seeds the projects found deployed but unregistered during the live account scan", async () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    const expected: Record<string, string> = {
+      clinic: "https://clinic.ryanxu.dev",
+      positionlens: "https://position-lens.ryanxu.dev",
+      farewatch: "https://farewatch.ryanxu.dev",
+      bubblewaffle: "https://bubble.ryanxu.dev",
+      pass10x: "https://parking.ryanxu.dev",
+      financeweb: "https://stock.ryanxu.dev",
+      personalsite: "https://ryanxu.dev",
+      fillpdf: "https://formfill.ryanxu.dev"
+    };
+    for (const [slug, url] of Object.entries(expected)) {
+      const row = await db.prepare("SELECT status, url FROM products WHERE slug = ?").bind(slug).first<{ status: string; url: string }>();
+      expect(row?.status).toBe("active");
+      expect(row?.url).toBe(url);
+    }
+  });
+
+  it("re-running 0014 is safe", () => {
+    const db = createTestD1();
+    applyAllMigrations(db);
+    expect(() => applyAllMigrations(db)).not.toThrow();
+  });
 });

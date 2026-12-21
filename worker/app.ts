@@ -103,7 +103,18 @@ function groupDeployedAppsByProject(apps: DeployedApp[], products: Product[]): {
 
   for (const app of apps) {
     const appHost = app.url ? hostnameOf(app.url) : null;
-    const matched = appHost ? products.find((p) => hostnameOf(p.url) === appHost) : undefined;
+    // A project's API can legitimately live on a subdomain of its own site
+    // (api.stock.ryanxu.dev under a product registered at stock.ryanxu.dev),
+    // so an exact hostname match isn't the only case that counts - a
+    // subdomain of the registered hostname does too. Confirmed against this
+    // account's real setup (financeweb: finance-web-ui at stock.ryanxu.dev,
+    // finance-api at api.stock.ryanxu.dev - same project, two resources).
+    const matched = appHost
+      ? products.find((p) => {
+          const productHost = hostnameOf(p.url);
+          return productHost !== null && (appHost === productHost || appHost.endsWith(`.${productHost}`));
+        })
+      : undefined;
     if (!matched) {
       ungrouped.push(app);
       continue;

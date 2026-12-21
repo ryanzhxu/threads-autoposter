@@ -1,12 +1,11 @@
 import type { DeployedApp } from "../../worker/deployed-apps/cloudflare.js";
-import { formatDateTime } from "../lib/time.js";
-import { escapeHtml, renderPage, safeHref } from "./render.js";
+import { escapeHtml, renderPage, safeHref, timeCell } from "./render.js";
 
 // Cloudflare's own timestamps (modified_on) are UTC ISO strings; this page has
 // no per-schedule time zone of its own, so it formats into the app's
 // DEFAULT_TIME_ZONE instead, the same source scheduled-history falls back to.
 function lastDeployCell(lastDeployAt: string | null, timeZone: string): string {
-  return lastDeployAt ? escapeHtml(formatDateTime(lastDeployAt, timeZone)) : "—";
+  return lastDeployAt ? timeCell(lastDeployAt, timeZone) : "—";
 }
 
 // Reports the Cloudflare resource kind honestly (Pages vs Worker) rather
@@ -15,6 +14,23 @@ function lastDeployCell(lastDeployAt: string | null, timeZone: string): string {
 // is exactly the mistake this grouping redesign was asked to fix.
 function kindLabel(kind: DeployedApp["kind"]): string {
   return kind === "worker" ? "Worker" : "Pages";
+}
+
+// A resource's own Cloudflare project/script name is often a stale internal
+// codename (e.g. a Pages project still called "playorbit" long after the
+// product itself was renamed to Quirky) - Cloudflare doesn't let that name
+// be changed without recreating the resource, so this labels the resource
+// by its actual public hostname instead, which is what the name was always
+// standing in for. Falls back to the raw name only when no hostname resolved.
+function resourceIdentifier(app: DeployedApp): string {
+  if (app.url) {
+    try {
+      return new URL(app.url).hostname;
+    } catch {
+      // fall through to the raw name
+    }
+  }
+  return app.name;
 }
 
 function sourcePill(kind: DeployedApp["kind"]): string {
@@ -43,7 +59,7 @@ export interface DeployedAppsProjectGroup {
 function resourceRow(app: DeployedApp, defaultTimeZone: string): string {
   return `
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-left:16px; flex-wrap:wrap;">
-        <span>${kindLabel(app.kind)} · ${escapeHtml(app.name)}</span>
+        <span>${kindLabel(app.kind)} · ${escapeHtml(resourceIdentifier(app))}</span>
         <span style="display:flex; gap:14px; align-items:center;">
           <span class="muted">${lastDeployCell(app.lastDeployAt, defaultTimeZone)}</span>
           <a class="muted" href="/deployed-apps/${encodeURIComponent(app.id)}">Details</a>
@@ -70,7 +86,7 @@ function ungroupedCard(app: DeployedApp, defaultTimeZone: string): string {
   return `
     <article class="card" style="margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
       <div>
-        <strong>${escapeHtml(app.name)} (${kindLabel(app.kind)})</strong>
+        <strong>${escapeHtml(resourceIdentifier(app))} (${kindLabel(app.kind)})</strong>
         <p class="muted" style="margin:0;">No product registered for this hostname yet · ${lastDeployCell(app.lastDeployAt, defaultTimeZone)}</p>
       </div>
       <a class="button secondary" href="/products">Register as a project</a>
