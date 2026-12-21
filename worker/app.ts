@@ -100,18 +100,24 @@ function matchProductByUrl(products: Product[], rawUrl: string): Product | undef
   return products.find((p) => hostnameOf(p.url) === host);
 }
 
-// Best-effort: a draft must still save even if link creation fails (e.g. a
-// malformed product url), so this never throws - it just leaves the draft
-// unlinked, same outcome as today.
+// Resolves the draft's project by hostname on every save (not just the first
+// one), so a draft already linked from before this matching existed - or
+// saved before its product was registered - still gets productId backfilled
+// the next time it's edited. Link creation stays one-shot (createLink:
+// false once the draft already has one) - a draft must still save even if
+// link creation fails (e.g. a malformed product url), so that part never
+// throws, it just leaves the draft unlinked, same outcome as today.
 async function attachTrackingLink(
   db: D1Database,
   sourceUrl: string,
-  appUrl: string
-): Promise<{ linkId: string; linkUrl: string } | null> {
+  appUrl: string,
+  options: { createLink: boolean }
+): Promise<{ productId: string; linkId: string | null; linkUrl: string | null } | null> {
   if (!sourceUrl.trim()) return null;
   const products = await new TrafficRepository(db).listProducts();
   const product = matchProductByUrl(products, sourceUrl);
   if (!product) return null;
+  if (!options.createLink) return { productId: product.id, linkId: null, linkUrl: null };
   try {
     const link = await new LinkRepository(db).createLink({
       productId: product.id,
@@ -120,9 +126,9 @@ async function attachTrackingLink(
       utmMedium: "social",
       utmCampaign: product.slug
     });
-    return { linkId: link.id, linkUrl: `${appUrl.replace(/\/$/, "")}/r/${link.code}` };
+    return { productId: product.id, linkId: link.id, linkUrl: `${appUrl.replace(/\/$/, "")}/r/${link.code}` };
   } catch {
-    return null;
+    return { productId: product.id, linkId: null, linkUrl: null };
   }
 }
 
@@ -1037,15 +1043,16 @@ export class WorkerApp {
       let body = input.get("body") ?? "";
       let linkId: string | null | undefined;
       // Only attach a link the first time this draft gets a sourceUrl match;
-      // an already-linked draft keeps its link on every later edit/save.
-      if (!existing?.linkId) {
-        const attached = await attachTrackingLink(this.env.DB, sourceUrl, this.env.APP_URL);
-        if (attached) {
-          linkId = attached.linkId;
-          body = `${body}\n\n${attached.linkUrl}`;
-        }
+      // an already-linked draft keeps its link on every later edit/save. The
+      // project match itself still runs every save, so an already-linked
+      // draft whose productId never got backfilled (or wasn't resolvable
+      // yet) picks it up on the next edit.
+      const attached = await attachTrackingLink(this.env.DB, sourceUrl, this.env.APP_URL, { createLink: !existing?.linkId });
+      if (attached?.linkUrl) {
+        linkId = attached.linkId;
+        body = `${body}\n\n${attached.linkUrl}`;
       }
-      const draft = await drafts.saveDraft({ id, title: input.get("title") ?? "", prompt: input.get("prompt") ?? "", body, hashtags: input.get("hashtags") ?? "", sourceUrl, audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "", status: body.trim() ? "ready" : "draft", linkId });
+      const draft = await drafts.saveDraft({ id, title: input.get("title") ?? "", prompt: input.get("prompt") ?? "", body, hashtags: input.get("hashtags") ?? "", sourceUrl, audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "", status: body.trim() ? "ready" : "draft", productId: attached?.productId ?? null, linkId });
       return redirect(`/drafts?draftId=${encodeURIComponent(draft.id)}&flash=Draft%20saved.`);
     }
     if (request.method === "POST" && path === "/drafts/generate") {
@@ -1056,9 +1063,9 @@ export class WorkerApp {
         : { topic: input.get("topic") ?? "", sourceUrl: input.get("sourceUrl") ?? "", audience: input.get("audience") ?? "", tone: input.get("tone") ?? "", notes: input.get("notes") ?? "" };
       const result = await generateDraft({ topic: parsed.topic ?? "", sourceUrl: parsed.sourceUrl ?? "", audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "" }, await settings.getSettings(), this.env);
       const sourceUrl = parsed.sourceUrl ?? "";
-      const attached = await attachTrackingLink(this.env.DB, sourceUrl, this.env.APP_URL);
-      const body = attached ? `${result.body}\n\n${attached.linkUrl}` : result.body;
-      const draft = await drafts.saveDraft({ title: result.title, prompt: result.prompt, body, hashtags: result.hashtags, sourceUrl, audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "", status: "ready", generationMode: result.generationMode, generationDetail: result.generationDetail, linkId: attached?.linkId ?? null });
+      const attached = await attachTrackingLink(this.env.DB, sourceUrl, this.env.APP_URL, { createLink: true });
+      const body = attached?.linkUrl ? `${result.body}\n\n${attached.linkUrl}` : result.body;
+      const draft = await drafts.saveDraft({ title: result.title, prompt: result.prompt, body, hashtags: result.hashtags, sourceUrl, audience: parsed.audience ?? "", tone: parsed.tone ?? "", notes: parsed.notes ?? "", status: "ready", generationMode: result.generationMode, generationDetail: result.generationDetail, productId: attached?.productId ?? null, linkId: attached?.linkId ?? null });
       return redirect(`/drafts?draftId=${encodeURIComponent(draft.id)}&flash=Draft%20generated.`);
     }
     const draftDelete = path.match(/^\/drafts\/([^/]+)\/delete$/);

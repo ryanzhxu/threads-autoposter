@@ -444,6 +444,26 @@ describe("editing through the legacy draft editor preserves composer linkage", (
     // Editing a draft still revokes its approval - that rule must not weaken.
     expect(after?.approved_at).toBeNull();
   });
+
+  // Reproduces a real gap: a draft already linked to its tracking link (so
+  // the old code never re-ran the product match) but saved before project
+  // matching set productId, or before its product existed yet - it should
+  // self-heal the next time the draft is edited and saved, not require a
+  // manual backfill.
+  it("POST /drafts/save backfills productId for an already-linked draft that never got one", async () => {
+    const w = newWorker();
+    w.db.exec(`INSERT INTO links (id, code, product_id, destination_url, created_at)
+               VALUES ('l_existing', 'mkt_existing', 'prod_quirky', 'https://quirky.gg', 't')`);
+    w.db.exec(`INSERT INTO drafts (id, title, body, hashtags, source_url, product_id, link_id, created_at, updated_at)
+               VALUES ('d_orphan', 'T', 'orphaned draft body', 'test', 'https://quirky.gg/promo', NULL, 'l_existing', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`);
+
+    await w.postForm("/drafts/save", { id: "d_orphan", body: "orphaned draft body", hashtags: "test", sourceUrl: "https://quirky.gg/promo" });
+
+    const after = await w.db.prepare("SELECT product_id, link_id FROM drafts WHERE id = 'd_orphan'").first<{ product_id: string | null; link_id: string }>();
+    expect(after?.product_id).toBe("prod_quirky");
+    // The pre-existing link is untouched - no second link gets created.
+    expect(after?.link_id).toBe("l_existing");
+  });
 });
 
 describe("POST /engagement/submit", () => {
@@ -635,10 +655,10 @@ describe("the home worklist", () => {
     expect(html).toContain("Pageviews, 7 days");
   });
 
-  it("leads with what needs action, not with statistics", async () => {
+  it("leads with what needs action, then traffic, then scheduled & history at the bottom", async () => {
     const w = newWorker();
     const html = await (await w.get("/")).text();
-    const order = ["Needs approval", "Scheduled next", "Recently published", "Pageviews, 7 days"]
+    const order = ["Needs approval", "Pageviews, 7 days", "Scheduled next", "Recently published"]
       .map((heading) => html.indexOf(heading));
     expect(order.every((i) => i >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((a, b) => a - b));

@@ -255,6 +255,27 @@ export function renderDashboardPage(input: {
         ? ""
         : needsApprovalSection("Unassigned", input.needsApprovalUnassigned, input.accountHandle, input.blockedDraftIds)}
 
+      <section class="grid three" style="margin-top: 18px;">
+        <article class="card">
+          <h2>Pageviews, 7 days</h2>
+          <p class="stat">${statValue(input.traffic.pageviews7d)}</p>
+          <p class="muted">Across ${input.traffic.products} product${input.traffic.products === 1 ? "" : "s"}. <a href="/traffic">See the breakdown</a>.</p>
+        </article>
+        <article class="card">
+          <h2>Link clicks, 7 days</h2>
+          <p class="stat">${input.traffic.clicks7d.toLocaleString("en-US")}</p>
+          <p class="muted">${input.traffic.stalestSourceHours === null ? "No source has reported yet." : `Freshest data is ${input.traffic.stalestSourceHours}h old.`}</p>
+        </article>
+        <article class="card">
+          <h2>Publish mode</h2>
+          <p class="stat">${input.dryRunMode ? "Dry run" : "Live"}</p>
+          <p class="muted">${input.isConnected ? "Threads account connected." : "Threads account not connected yet."}</p>
+          ${input.traffic.failingSources > 0
+            ? `<p class="pill error">${input.traffic.failingSources} source${input.traffic.failingSources === 1 ? "" : "s"} failing</p>`
+            : ""}
+        </article>
+      </section>
+
       <section class="grid two" style="margin-top:18px;">
         <article class="card">
           <h2>Scheduled next</h2>
@@ -276,27 +297,6 @@ export function renderDashboardPage(input: {
                 ${r.clicks === null ? `<span class="muted">no link</span>` : `${r.clicks.toLocaleString("en-US")} clicks`}
               </span>
             </div>`).join("")}
-        </article>
-      </section>
-
-      <section class="grid three" style="margin-top: 18px;">
-        <article class="card">
-          <h2>Pageviews, 7 days</h2>
-          <p class="stat">${statValue(input.traffic.pageviews7d)}</p>
-          <p class="muted">Across ${input.traffic.products} product${input.traffic.products === 1 ? "" : "s"}. <a href="/traffic">See the breakdown</a>.</p>
-        </article>
-        <article class="card">
-          <h2>Link clicks, 7 days</h2>
-          <p class="stat">${input.traffic.clicks7d.toLocaleString("en-US")}</p>
-          <p class="muted">${input.traffic.stalestSourceHours === null ? "No source has reported yet." : `Freshest data is ${input.traffic.stalestSourceHours}h old.`}</p>
-        </article>
-        <article class="card">
-          <h2>Publish mode</h2>
-          <p class="stat">${input.dryRunMode ? "Dry run" : "Live"}</p>
-          <p class="muted">${input.isConnected ? "Threads account connected." : "Threads account not connected yet."}</p>
-          ${input.traffic.failingSources > 0
-            ? `<p class="pill error">${input.traffic.failingSources} source${input.traffic.failingSources === 1 ? "" : "s"} failing</p>`
-            : ""}
         </article>
       </section>
     `

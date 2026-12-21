@@ -190,7 +190,7 @@ describe("needs approval preview card", () => {
       ...emptyDashboard,
       needsApprovalUnassigned: [draftFixture({ id: "d1" }), draftFixture({ id: "d2" })]
     });
-    const needsApprovalSection = html.slice(html.indexOf("<h2>Needs approval</h2>"), html.indexOf('<section class="grid two"'));
+    const needsApprovalSection = html.slice(html.indexOf("<h2>Needs approval</h2>"), html.indexOf('<section class="grid three"'));
     expect(needsApprovalSection.match(/<article class="card"/g) ?? []).toHaveLength(2);
   });
 
