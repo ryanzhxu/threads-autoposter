@@ -197,12 +197,14 @@ function postPreview(draft: Draft, accountHandle: string | null | undefined): st
       ${segments.length > 1 ? `<p class="muted" style="margin:0;">Posts as a ${segments.length}-part thread</p>` : ""}`;
 }
 
-function draftCard(draft: Draft, accountHandle: string | null | undefined, blockedDraftIds: string[]): string {
+function draftCard(draft: Draft, accountHandle: string | null | undefined, blockedDraftIds: string[], failedJobsByDraft: Map<string, string>): string {
   const topic = draft.hashtags.trim();
+  const failedError = failedJobsByDraft.get(draft.id);
   return `
     <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
       ${postPreview(draft, accountHandle)}
       ${blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
+      ${failedError ? `<span class="pill error">Last publish attempt failed — ${escapeHtml(failedError)}</span>` : ""}
       ${topic ? "" : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
       <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
       <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
@@ -221,13 +223,14 @@ function needsApprovalSection(
   heading: string,
   drafts: Draft[],
   accountHandle: string | null | undefined,
-  blockedDraftIds: string[]
+  blockedDraftIds: string[],
+  failedJobsByDraft: Map<string, string>
 ): string {
   return `
     <details open style="margin-bottom:18px;">
       <summary style="cursor:pointer; font-weight:600; padding:6px 0;">${escapeHtml(heading)} <span class="muted">(${drafts.length})</span></summary>
       <div style="margin-top:12px;">
-        ${drafts.map((draft) => draftCard(draft, accountHandle, blockedDraftIds)).join("")}
+        ${drafts.map((draft) => draftCard(draft, accountHandle, blockedDraftIds, failedJobsByDraft)).join("")}
       </div>
     </details>`;
 }
@@ -268,6 +271,7 @@ export function renderDashboardPage(input: {
   needsApprovalUnassigned: Draft[];
   blockedDraftIds: string[];
   approvedAwaitingSchedule: Draft[];
+  failedJobsByDraft: Map<string, string>;
   upcoming: ScheduleWithDraft[];
   recent: Array<{ job: PublishJob; clicks: number | null }>;
   appName?: string;
@@ -285,11 +289,11 @@ export function renderDashboardPage(input: {
       <p class="muted">Nothing publishes without an approval, and an approval covers exactly one post.</p>
       ${isEmpty ? `<p class="muted">Nothing waiting. All clear.</p>` : ""}
       ${input.needsApprovalGroups
-        .map((group) => needsApprovalSection(group.product.name, group.drafts, input.accountHandle, input.blockedDraftIds))
+        .map((group) => needsApprovalSection(group.product.name, group.drafts, input.accountHandle, input.blockedDraftIds, input.failedJobsByDraft))
         .join("")}
       ${input.needsApprovalUnassigned.length === 0
         ? ""
-        : needsApprovalSection("Unassigned", input.needsApprovalUnassigned, input.accountHandle, input.blockedDraftIds)}
+        : needsApprovalSection("Unassigned", input.needsApprovalUnassigned, input.accountHandle, input.blockedDraftIds, input.failedJobsByDraft)}
       ${approvedAwaitingScheduleSection(input.approvedAwaitingSchedule, input.accountHandle)}
 
       <section class="grid three" style="margin-top: 18px;">

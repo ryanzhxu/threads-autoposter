@@ -38,6 +38,7 @@ const emptyDashboard = {
   needsApprovalUnassigned: [],
   blockedDraftIds: [],
   approvedAwaitingSchedule: [],
+  failedJobsByDraft: new Map(),
   upcoming: [],
   recent: [],
   defaultTimeZone: "UTC",
@@ -287,5 +288,24 @@ describe("approved, awaiting schedule", () => {
   it("omits the section entirely when there is nothing approved and unscheduled", () => {
     const html = renderDashboardPage(emptyDashboard);
     expect(html).not.toContain("Approved — awaiting schedule");
+  });
+});
+
+describe("failed-publish signal", () => {
+  it("shows the last failure's error message on a draft's card", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      needsApprovalUnassigned: [draftFixture({ id: "d1" })],
+      failedJobsByDraft: new Map([["d1", "Threads account is not connected yet."]])
+    });
+    expect(html).toContain("Last publish attempt failed — Threads account is not connected yet.");
+  });
+
+  it("shows no badge for a draft with no publish-job history", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      needsApprovalUnassigned: [draftFixture({ id: "d1" })]
+    });
+    expect(html).not.toContain("Last publish attempt failed");
   });
 });
