@@ -1,4 +1,4 @@
-import type { AppSettings, Connection, Draft, PublishJob, Schedule, ScheduleType, ScheduleWithDraft } from "../types/domain.js";
+import type { AppSettings, Connection, Draft, PublishJob, PublishJobWithDraft, Schedule, ScheduleType, ScheduleWithDraft } from "../types/domain.js";
 
 export interface AsyncDraftRepository {
   listDrafts(): Promise<Draft[]>;
@@ -27,7 +27,7 @@ export interface AsyncSettingsRepository {
 export interface PublishJobRepository {
   createJob(input: { id: string; draftId: string; scheduleId?: string | null; contentSnapshot: string; segmentsJson: string; hashtagsSnapshot?: string | null; mediaUrlSnapshot?: string | null; mode: "manual" | "scheduled"; scheduledFor?: string | null }): Promise<PublishJob>;
   getJob(id: string): Promise<PublishJob | null>;
-  listRecentJobs(limit: number): Promise<PublishJob[]>;
+  listRecentJobs(limit: number): Promise<PublishJobWithDraft[]>;
   claimJob(id: string, startedAt: string, staleBefore: string): Promise<boolean>;
   markCompleted(id: string, status: "published" | "simulated", input: { providerPostId: string; publishedUrl: string; errorMessage: string; finishedAt: string }): Promise<void>;
   markFailed(id: string, message: string, finishedAt: string): Promise<void>;

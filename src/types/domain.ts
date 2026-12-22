@@ -81,6 +81,10 @@ export interface PublishJob {
   updatedAt: string;
 }
 
+export interface PublishJobWithDraft extends PublishJob {
+  draftTitle: string | null;
+}
+
 export interface AppSettings {
   brandName: string;
   brandVoice: string;

@@ -1,5 +1,5 @@
 import { computeNextRun } from "../src/lib/time.js";
-import type { AppSettings, Connection, Draft, PublishJob, Schedule, ScheduleType, ScheduleWithDraft } from "../src/types/domain.js";
+import type { AppSettings, Connection, Draft, PublishJob, PublishJobWithDraft, Schedule, ScheduleType, ScheduleWithDraft } from "../src/types/domain.js";
 import type { AsyncDraftRepository, AsyncScheduleRepository, AsyncSettingsRepository, PublishJobRepository } from "../src/ports/async-publishing.js";
 import type { D1Database } from "./types.js";
 
@@ -62,6 +62,10 @@ function mapJob(row: Record<string, unknown>): PublishJob {
     scheduledFor: row.scheduled_for ? String(row.scheduled_for) : null, startedAt: row.started_at ? String(row.started_at) : null,
     finishedAt: row.finished_at ? String(row.finished_at) : null, createdAt: String(row.created_at), updatedAt: String(row.updated_at)
   };
+}
+
+function mapJobWithDraft(row: Record<string, unknown>): PublishJobWithDraft {
+  return { ...mapJob(row), draftTitle: row.draft_title != null ? String(row.draft_title) : null };
 }
 
 export class D1DraftRepository implements AsyncDraftRepository {
@@ -222,9 +226,14 @@ export class D1PublishJobRepository implements PublishJobRepository {
     return row ? mapJob(row) : null;
   }
 
-  async listRecentJobs(limit: number): Promise<PublishJob[]> {
-    const result = await this.db.prepare("SELECT * FROM publish_jobs ORDER BY created_at DESC LIMIT ?").bind(limit).all<Record<string, unknown>>();
-    return result.results.map(mapJob);
+  async listRecentJobs(limit: number): Promise<PublishJobWithDraft[]> {
+    const result = await this.db.prepare(`
+      SELECT publish_jobs.*, drafts.title AS draft_title
+      FROM publish_jobs
+      LEFT JOIN drafts ON drafts.id = publish_jobs.draft_id
+      ORDER BY publish_jobs.created_at DESC LIMIT ?
+    `).bind(limit).all<Record<string, unknown>>();
+    return result.results.map(mapJobWithDraft);
   }
 
   async claimJob(id: string, startedAt: string, staleBefore: string): Promise<boolean> {
