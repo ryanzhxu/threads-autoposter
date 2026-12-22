@@ -1,11 +1,11 @@
 import { localDateString } from "../lib/time.js";
-import type { Draft, PublishJob, ScheduleWithDraft } from "../types/domain.js";
+import type { Draft, PublishJobWithDraft, ScheduleWithDraft } from "../types/domain.js";
 import { escapeHtml, MONTH_NAMES, renderPage, statusPill, timeCell } from "./render.js";
 
 export function renderScheduledHistoryPage(input: {
   drafts: Draft[];
   schedules: ScheduleWithDraft[];
-  jobs: PublishJob[];
+  jobs: PublishJobWithDraft[];
   defaultTimeZone: string;
   flash?: string;
   appName?: string;
@@ -104,13 +104,14 @@ export function renderScheduledHistoryPage(input: {
         <h3>Publish history</h3>
         ${input.jobs.length === 0 ? "<p class='muted'>No jobs yet.</p>" : ""}
         <table>
-          <thead><tr><th>Mode</th><th>Status</th><th>Created</th><th>Result</th></tr></thead>
+          <thead><tr><th>Mode</th><th>Draft</th><th>Status</th><th>Created</th><th>Result</th></tr></thead>
           <tbody>
             ${input.jobs
               .map(
                 (job) => `
                   <tr>
                     <td>${escapeHtml(job.mode)}</td>
+                    <td>${job.draftTitle ? `<a href="/drafts?draftId=${escapeHtml(job.draftId)}">${escapeHtml(job.draftTitle)}</a>` : `<span class="muted">(deleted draft)</span>`}</td>
                     <td>${statusPill(job.status)}</td>
                     <td class="mono">${timeCell(job.createdAt, input.defaultTimeZone)}</td>
                     <td>
