@@ -37,6 +37,7 @@ const emptyDashboard = {
   needsApprovalGroups: [],
   needsApprovalUnassigned: [],
   blockedDraftIds: [],
+  approvedAwaitingSchedule: [],
   upcoming: [],
   recent: [],
   defaultTimeZone: "UTC",
@@ -270,5 +271,21 @@ describe("needs approval preview card", () => {
     expect(html).not.toMatch(/<a[^>]*>4\.5<\/a>/);
     expect(html).not.toMatch(/<a[^>]*>e\.g\.?<\/a>/);
     expect(html).toContain("Rated 4.5 stars, e.g. a great app");
+  });
+});
+
+describe("approved, awaiting schedule", () => {
+  it("shows the section for an approved draft with no active schedule", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      approvedAwaitingSchedule: [draftFixture({ id: "d1", approvedAt: "2026-01-01T00:00:00.000Z" })]
+    });
+    expect(html).toContain("Approved — awaiting schedule");
+    expect(html).toContain('action="/drafts/d1/publish-now"');
+  });
+
+  it("omits the section entirely when there is nothing approved and unscheduled", () => {
+    const html = renderDashboardPage(emptyDashboard);
+    expect(html).not.toContain("Approved — awaiting schedule");
   });
 });

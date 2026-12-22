@@ -759,6 +759,8 @@ export class WorkerApp {
         ).results.map((r) => String(r.draft_id))
       );
       const needsApproval = allDrafts.filter((d) => !d.approvedAt && d.body.trim() && !settledDraftIds.has(d.id));
+      const scheduledDraftIds = new Set(allSchedules.filter((s) => s.isActive).map((s) => s.draftId));
+      const approvedAwaitingSchedule = allDrafts.filter((d) => d.approvedAt && !scheduledDraftIds.has(d.id));
       const { groups: needsApprovalGroups, unassigned: needsApprovalUnassigned } = groupDraftsByProject(needsApproval, products);
       const blockedRows = await this.env.DB
         .prepare("SELECT DISTINCT draft_id FROM blocked_publishes ORDER BY blocked_at DESC LIMIT 50")
@@ -782,6 +784,7 @@ export class WorkerApp {
         needsApprovalGroups,
         needsApprovalUnassigned,
         blockedDraftIds,
+        approvedAwaitingSchedule,
         upcoming: allSchedules.filter((s) => s.isActive).slice(0, 5),
         recent,
         traffic: {

@@ -690,7 +690,10 @@ describe("the home worklist", () => {
     const id = (await w.db.prepare("SELECT id FROM drafts WHERE body = 'already approved text'").first<{ id: string }>())?.id as string;
     await w.postForm(`/drafts/${id}/approve`, {});
     const html = await (await w.get("/")).text();
-    expect(html).not.toContain("already approved text");
+    // An approved draft legitimately reappears on the dashboard in the
+    // "Approved — awaiting schedule" section; "needing approval" means it
+    // no longer has an Approve action, not that its text is gone entirely.
+    expect(html).not.toContain(`action="/drafts/${id}/approve"`);
   });
 
   it("shows the eighteen campaign drafts as needing approval after migration", async () => {

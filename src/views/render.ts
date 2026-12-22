@@ -179,11 +179,10 @@ export interface NeedsApprovalProjectGroup {
   drafts: Draft[];
 }
 
-function draftCard(draft: Draft, accountHandle: string | null | undefined, blockedDraftIds: string[]): string {
+function postPreview(draft: Draft, accountHandle: string | null | undefined): string {
   const segments = splitThreadSegments(draft.body, "");
   const topic = draft.hashtags.trim();
   return `
-    <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; min-width:0;">
           <div style="width:40px; height:40px; border-radius:50%; background:#d9d9d9; flex-shrink:0;"></div>
@@ -194,9 +193,16 @@ function draftCard(draft: Draft, accountHandle: string | null | undefined, block
         </div>
         <span style="color:#8e8e8e; font-size:18px; flex-shrink:0;" aria-hidden="true">⋯</span>
       </div>
-      ${blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
       <p style="white-space: pre-wrap; margin:0;">${linkifyBody(draft.body)}</p>
-      ${segments.length > 1 ? `<p class="muted" style="margin:0;">Posts as a ${segments.length}-part thread</p>` : ""}
+      ${segments.length > 1 ? `<p class="muted" style="margin:0;">Posts as a ${segments.length}-part thread</p>` : ""}`;
+}
+
+function draftCard(draft: Draft, accountHandle: string | null | undefined, blockedDraftIds: string[]): string {
+  const topic = draft.hashtags.trim();
+  return `
+    <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
+      ${postPreview(draft, accountHandle)}
+      ${blockedDraftIds.includes(draft.id) ? `<span class="pill error">a schedule fired and was blocked</span>` : ""}
       ${topic ? "" : `<span class="pill error">Missing topic tag — add one before this can be approved</span>`}
       <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
       <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
@@ -226,6 +232,31 @@ function needsApprovalSection(
     </details>`;
 }
 
+function approvedAwaitingScheduleCard(draft: Draft, accountHandle: string | null | undefined): string {
+  return `
+    <article class="card" style="margin-bottom:18px; display:flex; flex-direction:column; gap:14px;">
+      ${postPreview(draft, accountHandle)}
+      <hr style="border:none; border-top:1px solid var(--line); margin:0;" />
+      <div style="display:flex; gap:14px; align-items:center; flex-wrap:wrap;">
+        <form method="post" action="/drafts/${escapeHtml(draft.id)}/publish-now" style="margin:0;">
+          <button class="button" type="submit">Publish now</button>
+        </form>
+        <a class="button secondary" href="/scheduled">Create a schedule</a>
+      </div>
+    </article>`;
+}
+
+function approvedAwaitingScheduleSection(drafts: Draft[], accountHandle: string | null | undefined): string {
+  if (drafts.length === 0) return "";
+  return `
+    <details open style="margin-bottom:18px;">
+      <summary style="cursor:pointer; font-weight:600; padding:6px 0;">Approved — awaiting schedule <span class="muted">(${drafts.length})</span></summary>
+      <div style="margin-top:12px;">
+        ${drafts.map((draft) => approvedAwaitingScheduleCard(draft, accountHandle)).join("")}
+      </div>
+    </details>`;
+}
+
 export function renderDashboardPage(input: {
   drafts: Draft[];
   schedules: ScheduleWithDraft[];
@@ -236,6 +267,7 @@ export function renderDashboardPage(input: {
   needsApprovalGroups: NeedsApprovalProjectGroup[];
   needsApprovalUnassigned: Draft[];
   blockedDraftIds: string[];
+  approvedAwaitingSchedule: Draft[];
   upcoming: ScheduleWithDraft[];
   recent: Array<{ job: PublishJob; clicks: number | null }>;
   appName?: string;
@@ -258,6 +290,7 @@ export function renderDashboardPage(input: {
       ${input.needsApprovalUnassigned.length === 0
         ? ""
         : needsApprovalSection("Unassigned", input.needsApprovalUnassigned, input.accountHandle, input.blockedDraftIds)}
+      ${approvedAwaitingScheduleSection(input.approvedAwaitingSchedule, input.accountHandle)}
 
       <section class="grid three" style="margin-top: 18px;">
         <article class="card">
