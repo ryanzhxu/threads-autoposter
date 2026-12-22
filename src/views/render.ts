@@ -278,7 +278,7 @@ export function renderDashboardPage(input: {
   accountHandle?: string | null;
   defaultTimeZone: string;
 }): string {
-  const isEmpty = input.needsApprovalGroups.length === 0 && input.needsApprovalUnassigned.length === 0;
+  const isEmpty = input.needsApprovalGroups.length === 0 && input.needsApprovalUnassigned.length === 0 && input.approvedAwaitingSchedule.length === 0;
   return renderPage({
     title: "Needs approval",
     active: "/",

@@ -289,6 +289,14 @@ describe("approved, awaiting schedule", () => {
     const html = renderDashboardPage(emptyDashboard);
     expect(html).not.toContain("Approved — awaiting schedule");
   });
+
+  it("does not claim 'Nothing waiting. All clear.' while this section has a card in it", () => {
+    const html = renderDashboardPage({
+      ...emptyDashboard,
+      approvedAwaitingSchedule: [draftFixture({ id: "d1", approvedAt: "2026-01-01T00:00:00.000Z" })]
+    });
+    expect(html).not.toContain("Nothing waiting. All clear.");
+  });
 });
 
 describe("failed-publish signal", () => {

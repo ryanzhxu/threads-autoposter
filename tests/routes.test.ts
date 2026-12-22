@@ -732,9 +732,11 @@ describe("the home worklist", () => {
     const res = await w.get("/");
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toMatch(/nothing waiting|all clear|no drafts/i);
-    // The empty-state copy alone does not prove the list is actually empty -
-    // assert no approve form survives either.
+    // These drafts are now approved and unscheduled, so they move to the
+    // "Approved — awaiting schedule" section instead of vanishing - the
+    // page is no longer in the "all clear" empty state, it has a
+    // different thing to ask for instead. What this test actually checks
+    // is that nothing still needs approval: no Approve form survives.
     expect(html).not.toContain('/approve"');
   });
 
